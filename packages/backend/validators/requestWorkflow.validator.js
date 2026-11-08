@@ -13,6 +13,14 @@ const leaveSubmitSchema = Joi.object({
     reason: Joi.string().trim().allow('', null),
 });
 
+const leaveUpdateSchema = Joi.object({
+    type: Joi.string().trim().optional(),
+    start_date: Joi.date().optional(),
+    end_date: Joi.date().optional(),
+    total_days: Joi.number().min(0).optional(),
+    reason: Joi.string().trim().allow('', null).optional(),
+}).min(1);
+
 const overtimeSubmitSchema = Joi.object({
     work_date: Joi.date().required(),
     hours: Joi.number().min(0).required(),
@@ -27,6 +35,7 @@ const reviewSchema = Joi.object({
 module.exports = {
     idParamSchema,
     leaveSubmitSchema,
+    leaveUpdateSchema,
     overtimeSubmitSchema,
     reviewSchema,
 };

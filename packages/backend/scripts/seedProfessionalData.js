@@ -20,6 +20,11 @@ const {
 const { REQUEST_STATUS } = require('../constants/workflow');
 
 const SEED_TAG = '[PRO-SEED]';
+
+if (['production', 'staging'].includes(process.env.NODE_ENV)) {
+    throw new Error('Seed scripts with mock data or default credentials are strictly prohibited in production or staging environments.');
+}
+
 const DEFAULT_PASSWORD = 'password123';
 
 const departments = [

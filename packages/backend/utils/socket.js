@@ -12,9 +12,10 @@
  */
 
 const { Server } = require('socket.io');
+const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const Device = require('../models/device.model');
-const { User, TokenBlacklist } = require('../models');
+const { User, TokenBlacklist, Conversation } = require('../models');
 const env = require('../config/env');
 const { isAllowedOrigin } = require('../config/cors');
 const { hashDeviceToken } = require('./deviceToken');
@@ -53,8 +54,15 @@ function publishKioskFrame(frame) {
     const deviceId = String(frame.device_id);
     const expiresAt = Date.now() + FRAME_TTL_MS;
     latestKioskFrames.set(deviceId, { frame, expiresAt });
+    if (frame.terminal_id) {
+        latestKioskFrames.set(String(frame.terminal_id), { frame, expiresAt });
+    }
     if (_io) {
         _io.to(kioskRoom(deviceId)).emit('kiosk:frame', frame);
+        if (frame.terminal_id && String(frame.terminal_id) !== deviceId) {
+            _io.to(kioskRoom(String(frame.terminal_id))).emit('kiosk:frame', frame);
+        }
+        _io.to('kiosk:all').emit('kiosk:frame', frame);
     }
 }
 
@@ -104,7 +112,18 @@ async function authenticateSocket(socket, next) {
         const headers = socket.handshake.headers || {};
         const cookies = parseCookies(headers.cookie);
 
-        // 1. Check for user JWT access token
+        // 1. Check for explicit device token first
+        const deviceToken = auth.deviceToken || headers['x-device-token'];
+        if (deviceToken) {
+            const device = await findApprovedDeviceByToken(deviceToken);
+            if (device) {
+                socket.data.device = device;
+                socket.data.authType = 'device';
+                return next();
+            }
+        }
+
+        // 2. Check for user JWT access token
         let userToken = auth.token;
         if (!userToken && headers.authorization) {
             const [scheme, val] = headers.authorization.split(' ');
@@ -117,45 +136,48 @@ async function authenticateSocket(socket, next) {
         }
 
         if (userToken) {
-            let payload;
+            let payload = null;
             try {
                 payload = jwt.verify(userToken, env.jwtSecret);
             } catch (err) {
+                // If it wasn't a valid JWT, check if it's a device token passed under 'token'
+                const devFallback = await findApprovedDeviceByToken(userToken);
+                if (devFallback) {
+                    socket.data.device = devFallback;
+                    socket.data.authType = 'device';
+                    return next();
+                }
                 return next(new Error('Invalid or expired authentication token'));
             }
 
-            if (payload.type !== 'access') {
+            if (payload && payload.type !== 'access') {
                 return next(new Error('Invalid token type for WebSocket'));
             }
 
-            if (payload.jti) {
+            if (payload && payload.jti) {
                 const blacklisted = await TokenBlacklist.exists({ token_id: payload.jti });
                 if (blacklisted) {
                     return next(new Error('Authentication token has been revoked'));
                 }
             }
 
-            const user = await User.findById(payload.sub).select('_id username roles is_active');
-            if (!user || !user.is_active) {
-                return next(new Error('User account is inactive or not found'));
-            }
+            if (payload && payload.sub) {
+                const user = await User.findById(payload.sub)
+                    .select('_id username roles is_active employee_id')
+                    .populate('employee_id', 'first_name last_name avatar employee_id');
+                if (!user || !user.is_active) {
+                    return next(new Error('User account is inactive or not found'));
+                }
 
-            socket.data.user = user;
-            socket.data.authType = 'user';
-            return next();
+                socket.data.user = user;
+                socket.data.authType = 'user';
+                return next();
+            }
         }
 
-        // 2. Check for device token
-        const deviceToken = auth.deviceToken || headers['x-device-token'];
+        // If deviceToken was explicitly provided but not approved
         if (deviceToken) {
-            const device = await findApprovedDeviceByToken(deviceToken);
-            if (!device) {
-                return next(new Error('Invalid or unapproved device token'));
-            }
-
-            socket.data.device = device;
-            socket.data.authType = 'device';
-            return next();
+            return next(new Error('Invalid or unapproved device token'));
         }
 
         // Neither user token nor device token provided
@@ -179,7 +201,7 @@ function registerKioskStreamHandlers(io) {
     io.on('connection', (socket) => {
         let lastFrameTimestamp = 0;
 
-        socket.on('kiosk:join', ({ deviceId } = {}) => {
+        socket.on('kiosk:join', async ({ deviceId } = {}) => {
             if (!deviceId) return;
 
             // Authorization check: only users with Management Roles can subscribe
@@ -195,8 +217,28 @@ function registerKioskStreamHandlers(io) {
             }
 
             socket.join(kioskRoom(deviceId));
+            socket.join('kiosk:all');
+            socket.data.joinedKioskId = deviceId;
 
-            const latestFrame = getLatestKioskFrame(deviceId);
+            // Notify kiosk terminal that an admin viewer has opened the monitor
+            io.emit('kiosk:request-stream', { deviceId, active: true });
+
+            let latestFrame = getLatestKioskFrame(deviceId);
+            if (!latestFrame) {
+                // If deviceId is ObjectId or terminalId, try fallback lookup
+                try {
+                    const dev = await Device.findOne({
+                        $or: [
+                            ...(mongoose.isValidObjectId(deviceId) ? [{ _id: deviceId }] : []),
+                            { device_id: deviceId },
+                            { device_name: deviceId }
+                        ]
+                    });
+                    if (dev) {
+                        latestFrame = getLatestKioskFrame(dev._id.toString()) || (dev.device_id && getLatestKioskFrame(dev.device_id));
+                    }
+                } catch {}
+            }
             if (latestFrame) {
                 socket.emit('kiosk:frame', latestFrame);
             }
@@ -205,6 +247,20 @@ function registerKioskStreamHandlers(io) {
         socket.on('kiosk:leave', ({ deviceId } = {}) => {
             if (!deviceId) return;
             socket.leave(kioskRoom(deviceId));
+            const remaining = io.sockets.adapter.rooms.get(kioskRoom(deviceId))?.size || 0;
+            if (remaining === 0) {
+                io.emit('kiosk:request-stream', { deviceId, active: false });
+            }
+        });
+
+        socket.on('disconnect', () => {
+            const deviceId = socket.data?.joinedKioskId;
+            if (deviceId) {
+                const remaining = io.sockets.adapter.rooms.get(kioskRoom(deviceId))?.size || 0;
+                if (remaining === 0) {
+                    io.emit('kiosk:request-stream', { deviceId, active: false });
+                }
+            }
         });
 
         socket.on('kiosk:stream-frame', async (payload = {}) => {
@@ -226,6 +282,18 @@ function registerKioskStreamHandlers(io) {
                     device = await findApprovedDeviceByToken(deviceToken);
                 }
 
+                if (!device && terminalId) {
+                    // Fallback to match approved device by terminalId / device_id or device_name
+                    device = await Device.findOne({
+                        $or: [
+                            { device_id: terminalId },
+                            { device_name: terminalId },
+                            ...(mongoose.isValidObjectId(terminalId) ? [{ _id: terminalId }] : [])
+                        ],
+                        status: 'approved',
+                    });
+                }
+
                 if (!device) {
                     socket.emit('kiosk:stream-rejected', { message: 'Device is not authorized for streaming.' });
                     return;
@@ -234,16 +302,115 @@ function registerKioskStreamHandlers(io) {
                 publishKioskFrame({
                     device_id: device._id.toString(),
                     device_name: device.device_name,
-                    terminal_id: terminalId || null,
+                    terminal_id: terminalId || device.device_id || null,
                     location: device.location,
                     ip_address: device.ip_address,
                     image,
                     captured_at: capturedAt || new Date().toISOString(),
                     received_at: new Date().toISOString(),
                 });
-            } catch (_error) {
+            } catch (streamErr) {
+                console.error('[KioskStream] Error in socket stream-frame:', streamErr);
                 socket.emit('kiosk:stream-rejected', { message: 'Unable to process kiosk stream frame.' });
             }
+        });
+    });
+}
+
+function registerChatHandlers(io) {
+    io.on('connection', (socket) => {
+        const user = socket.data?.user;
+        const employeeId = user?.employee_id?._id || user?.employee_id;
+        if (employeeId) {
+            socket.join(`user:${employeeId}`);
+        }
+
+        socket.on('conversation:join', async ({ conversationId } = {}) => {
+            if (!conversationId) return;
+
+            if (!employeeId) {
+                socket.emit('conversation:error', {
+                    conversationId,
+                    code: 'UNAUTHORIZED',
+                    message: 'Tài khoản chưa được liên kết với hồ sơ nhân viên',
+                });
+                return;
+            }
+
+            try {
+                const conversation = await Conversation.findById(conversationId).select('members').lean();
+                if (!conversation) {
+                    socket.emit('conversation:error', {
+                        conversationId,
+                        code: 'NOT_FOUND',
+                        message: 'Cuộc trò chuyện không tồn tại',
+                    });
+                    return;
+                }
+
+                const isMember = conversation.members?.some(
+                    (m) => String(m.employee_id?._id || m.employee_id) === String(employeeId)
+                );
+
+                if (!isMember) {
+                    socket.emit('conversation:error', {
+                        conversationId,
+                        code: 'FORBIDDEN',
+                        message: 'Bạn không có quyền tham gia cuộc trò chuyện này',
+                    });
+                    return;
+                }
+
+                socket.join(`conversation:${conversationId}`);
+                socket.emit('conversation:joined', { conversationId });
+            } catch (_err) {
+                socket.emit('conversation:error', {
+                    conversationId,
+                    code: 'SERVER_ERROR',
+                    message: 'Không thể xác thực quyền tham gia cuộc trò chuyện',
+                });
+            }
+        });
+
+        socket.on('conversation:leave', ({ conversationId } = {}) => {
+            if (conversationId && typeof conversationId === 'string') {
+                socket.leave(`conversation:${conversationId}`);
+            }
+        });
+
+        socket.on('typing:start', ({ conversationId } = {}) => {
+            if (!conversationId || !employeeId) return;
+            const emp = user?.employee_id;
+            const fullName = emp ? `${emp.first_name || ''} ${emp.last_name || ''}`.trim() : (user?.username || 'Đồng nghiệp');
+            socket.to(`conversation:${conversationId}`).emit('typing:start', {
+                conversationId,
+                employeeId: String(employeeId),
+                fullName: fullName || 'Đồng nghiệp',
+            });
+        });
+
+        socket.on('typing:stop', ({ conversationId } = {}) => {
+            if (!conversationId || !employeeId) return;
+            socket.to(`conversation:${conversationId}`).emit('typing:stop', {
+                conversationId,
+                employeeId: String(employeeId),
+            });
+        });
+
+        socket.on('message:read', async ({ conversationId } = {}) => {
+            if (!conversationId || !employeeId) return;
+            try {
+                const chatService = require('../services/chat.service');
+                await chatService.markAsRead(conversationId, employeeId);
+            } catch (_err) {}
+        });
+
+        socket.on('message:delivered', async ({ conversationId, messageIds } = {}) => {
+            if (!conversationId || !employeeId || !Array.isArray(messageIds) || messageIds.length === 0) return;
+            try {
+                const chatService = require('../services/chat.service');
+                await chatService.markAsDelivered(conversationId, employeeId, { message_ids: messageIds });
+            } catch (_err) {}
         });
     });
 }
@@ -276,6 +443,7 @@ function init(httpServer, allowedOrigins) {
 
     _io.use(authenticateSocket);
     registerKioskStreamHandlers(_io);
+    registerChatHandlers(_io);
 
     return _io;
 }

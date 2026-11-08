@@ -14,6 +14,21 @@ const faceData = Joi.object({
         .default('manual'),
 }).unknown(false);
 
+const confirmBiometricsSchema = Joi.object({
+    status: Joi.string().valid('registered').optional(),
+    device_id: Joi.string().trim().allow('', null).optional(),
+    embedding: Joi.array()
+        .items(Joi.number().min(-2).max(2))
+        .length(512)
+        .required()
+        .custom((embedding, helpers) => {
+            if (embedding.every((value) => value === 0)) {
+                return helpers.error('array.empty');
+            }
+            return embedding;
+        }, 'non-zero face embedding'),
+}).unknown(false);
+
 const employeeBody = {
     employee_code: Joi.string().trim().uppercase().required(),
     full_name: Joi.string().trim().required(),
@@ -79,10 +94,29 @@ const faceDataSchema = Joi.object({
     face_data: faceData.required(),
 });
 
+const updateOwnProfileSchema = Joi.object({
+    contact: Joi.object({
+        phone: Joi.string().trim().pattern(/^(\+84|0)[3-9]\d{8}$/).allow('', null).messages({
+            'string.pattern.base': 'Invalid Vietnamese phone number',
+        }),
+        email: Joi.string().email().trim().lowercase().allow('', null),
+        permanent_address: Joi.string().trim().allow('', null),
+        current_address: Joi.string().trim().allow('', null),
+    }).optional(),
+    phone: Joi.string().trim().pattern(/^(\+84|0)[3-9]\d{8}$/).allow('', null).messages({
+        'string.pattern.base': 'Invalid Vietnamese phone number',
+    }).optional(),
+    email: Joi.string().email().trim().lowercase().allow('', null).optional(),
+    permanent_address: Joi.string().trim().allow('', null).optional(),
+    current_address: Joi.string().trim().allow('', null).optional(),
+}).min(1).unknown(false);
+
 module.exports = {
     createEmployeeSchema,
     updateEmployeeSchema,
+    updateOwnProfileSchema,
     employeeIdParamSchema,
     listEmployeeQuerySchema,
     faceDataSchema,
+    confirmBiometricsSchema,
 };

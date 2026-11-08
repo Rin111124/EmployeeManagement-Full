@@ -8,7 +8,10 @@ const AppError = require('../utils/AppError');
 
 function requireValidImage(fieldName = 'file') {
     return (req, res, next) => {
-        const file = req.file || (req.files && req.files[fieldName]);
+        let file = req.file || (req.files && req.files[fieldName]);
+        if (Array.isArray(file)) {
+            file = file[0];
+        }
         if (!file) {
             return next(); // Nếu không có file (optional), để controller hoặc schema kiểm tra tiếp
         }
@@ -30,6 +33,24 @@ function requireValidImage(fieldName = 'file') {
 
         // Đồng bộ mime type thực tế từ magic bytes
         file.mimetype = result.mime;
+
+        // Xác thực file thứ hai nếu có (Multi-frame burst)
+        if (req.files && req.files['secondary_file']) {
+            const secFile = Array.isArray(req.files['secondary_file']) ? req.files['secondary_file'][0] : req.files['secondary_file'];
+            if (secFile && secFile.buffer) {
+                const secResult = validateImageMagicBytes(secFile.buffer);
+                if (!secResult.valid) {
+                    return next(
+                        new AppError(
+                            'Invalid secondary file format: File signature does not match a valid image',
+                            400
+                        )
+                    );
+                }
+                secFile.mimetype = secResult.mime;
+            }
+        }
+
         next();
     };
 }

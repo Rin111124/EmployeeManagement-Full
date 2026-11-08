@@ -64,14 +64,22 @@ web-build/
 # Legacy Monorepo directories (migrated to packages/ and attendance/)
 attendance-system/
 admin-system/
-uml-diagrams/out/
-uml-diagrams/docx-work/
+
+# Documentation, Diagrams & Report files - excluded from Git
+docs/
+uml-diagrams/
+*.puml
+plantuml.jar
+scripts/build_full_report.py
+
+# Non-essential root images / report screenshots
+/*.png
+/*.jpg
+/*.jpeg
+/*.svg
 
 # OS and editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-
-# Documentation directory - excluded from Git
-docs/

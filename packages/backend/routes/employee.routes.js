@@ -8,9 +8,11 @@ const validate = require('../middlewares/validate.middleware');
 const {
     createEmployeeSchema,
     updateEmployeeSchema,
+    updateOwnProfileSchema,
     employeeIdParamSchema,
     listEmployeeQuerySchema,
     faceDataSchema,
+    confirmBiometricsSchema,
 } = require('../validators/employee.validator');
 
 const router = express.Router();
@@ -44,11 +46,15 @@ router.patch(
     '/:id/confirm-biometrics',
     // Cho phép :id là MongoDB _id hoặc employee_code để tăng độ tương thích
     authenticateConfirmBiometrics,
+    validate(confirmBiometricsSchema),
     employeeController.confirmBiometrics,
 );
 
 // Tất cả các endpoint bên dưới yêu cầu xác thực User (Admin/Staff)
 router.use(authenticate);
+
+// Self-service: Cập nhật hồ sơ cá nhân (SĐT, email, địa chỉ)
+router.patch('/me/profile', validate(updateOwnProfileSchema), employeeController.updateOwnProfile);
 
 router
     .route('/')

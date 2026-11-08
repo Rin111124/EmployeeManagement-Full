@@ -82,6 +82,9 @@ services:
       - REQUIRE_SYNC_SIGNATURE=true
       - REQUIRE_LIVENESS=true
       - REQUIRE_LIVENESS_ATTESTATION=true
+      - CHATBOT_PROVIDER=${CHATBOT_PROVIDER:-offline}
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://ollama:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
     secrets:
       - backup_encryption_key
     depends_on:
@@ -174,7 +177,7 @@ networks:
     driver: bridge
   internal_net:
     driver: bridge
-    internal: false # Internal bridge across services
+    internal: ${INTERNAL_NET_IS_INTERNAL:-false} # Đặt true khi triển khai môi trường Air-Gap khép kín tuyệt đối (Zero Cloud Egress)
 
 volumes:
   mongo_data:

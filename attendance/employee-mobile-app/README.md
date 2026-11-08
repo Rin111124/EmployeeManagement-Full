@@ -1,58 +1,40 @@
 # IndustrialHR Employee Mobile App
 
-Expo app rieng cho nhan vien. App nay dang nhap bang tai khoan `Employee` trong Admin backend va goi API `admin-system/backend`.
+Ứng dụng di động Expo dành riêng cho nhân viên. Ứng dụng đăng nhập bằng tài khoản có vai trò `Employee` trong hệ thống HRMS và gọi API backend `/api/v1`.
 
-## Chay app
+## Chạy app trong môi trường phát triển (Development)
 
 ```bash
-cd attendance-system/employee-mobile-app
+cd attendance/employee-mobile-app
 npm install --legacy-peer-deps
 npm start
 ```
 
-Hoac tu thu muc goc:
+Hoặc từ thư mục gốc dự án:
 
 ```bash
 npm run dev:employee-mobile
 ```
 
-## Cau hinh API
+## Cấu hình API Endpoint
 
-Copy `.env.example` thanh `.env` va cau hinh Admin API:
+Tạo file `.env` từ `.env.example` và cấu hình biến môi trường:
 
-```text
+```env
+# Cho môi trường Development (Expo Go trên mạng LAN nội bộ):
 EXPO_PUBLIC_ADMIN_URL=http://<LAN_IP>:5000/api/v1
+
+# Cho môi trường Production (Bắt buộc dùng HTTPS qua Reverse Proxy hoặc Tailscale Serve):
+# EXPO_PUBLIC_ADMIN_URL=https://hrms-server.your-tailnet.ts.net/api/v1
 ```
 
-Chi dat endpoint public trong bien `EXPO_PUBLIC_*`. Khong dat API key, JWT,
-refresh token, database URL, hoac password vao `.env` cua Expo vi cac gia tri
-nay co the bi bundle vao app mobile.
+> **Nguyên tắc bảo mật:**
+> - Chỉ đặt endpoint public vào biến `EXPO_PUBLIC_*`. Tuyệt đối không lưu API key, database secret, hoặc JWT token vào `.env`.
+> - Bản phát hành Android (`usesCleartextTraffic: false`) và `adminApi.js` **bắt buộc sử dụng giao thức HTTPS**. Mọi URL HTTP không mã hóa đều bị từ chối trên bản production.
+> - Access token và refresh token được mã hóa và lưu trữ an toàn bằng `expo-secure-store` trên thiết bị thực. Fallback qua `AsyncStorage` chỉ dùng cho môi trường Web Preview / Dev.
+> - Kết nối qua mạng riêng ảo Mesh VPN (Tailscale) đóng vai trò lớp bảo vệ truyền tải (Transport Security), **không thay thế** cơ chế xác thực JWT và kiểm soát quyền RBAC của máy chủ HRMS.
 
-Access token va refresh token duoc luu bang `expo-secure-store` tren thiet bi
-ho tro. Ban web preview/dev fallback ve AsyncStorage, vi vay chi dung web
-preview cho kiem thu noi bo.
+## Tài khoản đăng nhập
 
-Neu khong co `.env`, app se tu suy ra IP may chay Expo va goi:
-
-```text
-http://<LAN_IP>:5000/api/v1
-```
-
-Neu dien thoai khong ket noi duoc, mo nut `Cau hinh API` tren man hinh dang nhap va nhap URL backend, vi du:
-
-```text
-http://192.168.1.25:5000/api/v1
-```
-
-Dien thoai va may tinh chay backend can cung mang Wi-Fi. Backend admin phai dang chay.
-
-## Tai khoan demo
-
-Neu du lieu duoc seed bang `seed:demo`, co the dung:
-
-```text
-username: an.nguyen
-password: password123
-```
-
-App nay chi phu hop cho user co role `Employee`.
+Tài khoản và mật khẩu truy cập được cấp bởi bộ phận Nhân sự / Quản trị viên hệ thống.
+Ứng dụng chỉ dành cho người dùng có vai trò `Employee` (nhân viên nội bộ). Khi nhân viên nghỉ việc, quản trị viên sẽ đồng thời thu hồi thiết bị trên Tailscale Admin Console và vô hiệu hóa tài khoản trên cổng HRMS.

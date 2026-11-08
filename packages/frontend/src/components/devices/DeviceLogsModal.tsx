@@ -10,7 +10,8 @@ interface DeviceLogsModalProps {
 
 export default function DeviceLogsModal({ device, onClose }: DeviceLogsModalProps) {
   const deviceId = device?._id || device?.id;
-  const { data: logs, isLoading } = useAttendanceHistory({ device_id: deviceId, limit: 50 });
+  const { data: logsData, isLoading } = useAttendanceHistory({ device_id: deviceId, limit: 50 });
+  const logs = Array.isArray(logsData) ? logsData : (logsData?.items || []);
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, Animated, TouchableOpacity, useWindowDimensions } from 'react-native';
-import { AlertCircle, RotateCcw, UserX } from 'lucide-react-native';
+import { AlertCircle, RotateCcw, UserX, ShieldAlert } from 'lucide-react-native';
 
 export default function FailureState({ onRetry, error }) {
   const { width, height } = useWindowDimensions();
@@ -8,8 +8,18 @@ export default function FailureState({ onRetry, error }) {
   const [opacityAnim] = useState(() => new Animated.Value(0));
 
   const isLandscape = width > height;
-  const targetOvalHeight = Math.min(Math.max(height * (isLandscape ? 0.35 : 0.38), 190), 320);
-  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.72);
+  const minOvalHeight = height < 500 ? 130 : 170;
+  const targetOvalHeight = Math.min(Math.max(height * (isLandscape ? 0.30 : 0.34), minOvalHeight), 270);
+  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.70);
+
+  const isSpoof = Boolean(
+    error?.isSpoof ||
+    error?.code === '0x33' ||
+    error?.code === 'LIVENESS_FAILED' ||
+    String(error?.message || '').toLowerCase().includes('liveness') ||
+    String(error?.message || '').toLowerCase().includes('giả mạo') ||
+    String(error?.message || '').toLowerCase().includes('anti-spoof')
+  );
 
   useEffect(() => {
     Animated.parallel([
@@ -49,7 +59,11 @@ export default function FailureState({ onRetry, error }) {
           ]}
         >
           <Animated.View style={[styles.alertIconBox, { transform: [{ scale: scaleAnim }] }]}>
-            <UserX color="#FFFFFF" size={40} strokeWidth={2} />
+            {isSpoof ? (
+              <ShieldAlert color="#FFFFFF" size={40} strokeWidth={2} />
+            ) : (
+              <UserX color="#FFFFFF" size={40} strokeWidth={2} />
+            )}
           </Animated.View>
         </View>
       </View>
@@ -67,8 +81,14 @@ export default function FailureState({ onRetry, error }) {
           ]}
         >
           <View style={styles.alertHeader}>
-            <AlertCircle color="#EF4444" size={17} />
-            <Text style={styles.alertHeaderText}>CHƯA NHẬN DIỆN ĐƯỢC</Text>
+            {isSpoof ? (
+              <ShieldAlert color="#EF4444" size={17} />
+            ) : (
+              <AlertCircle color="#EF4444" size={17} />
+            )}
+            <Text style={styles.alertHeaderText}>
+              {isSpoof ? 'CẢNH BÁO GIẢ MẠO (ANTI-SPOOF)' : 'CHƯA NHẬN DIỆN ĐƯỢC'}
+            </Text>
           </View>
 
           <Text style={styles.alertMessage} numberOfLines={2}>
@@ -76,7 +96,9 @@ export default function FailureState({ onRetry, error }) {
           </Text>
 
           <Text style={styles.alertHint}>
-            Vui lòng đứng thẳng, nhìn vào camera và thử lại
+            {isSpoof
+              ? 'Hệ thống yêu cầu người thật trực tiếp trước camera (không cần cử động)'
+              : 'Vui lòng đứng thẳng, nhìn vào camera và thử lại'}
           </Text>
 
           <TouchableOpacity 
@@ -97,9 +119,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: '100%',
+    height: '100%',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
-    paddingVertical: 10,
+    justifyContent: 'space-between',
+    paddingVertical: 12,
   },
   faceGuideArea: {
     alignItems: 'center',

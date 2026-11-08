@@ -1,20 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { AlertCircle, CheckCircle, Fingerprint, User } from 'lucide-react-native';
-import { Theme, Glows } from '../../theme/theme';
+import { AlertCircle, CheckCircle2, Fingerprint, User, Sparkles, X, ChevronRight } from 'lucide-react-native';
 import { attendanceApi } from '../../services/api';
 
 const STEPS = [
-  { id: 'CENTER', label: 'NHIN THANG', detail: 'Vui long nhin truc dien vao camera' },
-  { id: 'LEFT', label: 'QUAY TRAI', detail: 'Nghieng mat sang trai 30 do' },
-  { id: 'RIGHT', label: 'QUAY PHAI', detail: 'Nghieng mat sang phai 30 do' },
-  { id: 'UP', label: 'NHIN LEN', detail: 'Nguoc mat len tren mot chut' },
+  { id: 'CENTER', label: 'NHÌN THẲNG', detail: 'Vui lòng nhìn trực diện vào camera' },
+  { id: 'LEFT', label: 'QUAY TRÁI', detail: 'Nghiêng mặt sang trái khoảng 30 độ' },
+  { id: 'RIGHT', label: 'QUAY PHẢI', detail: 'Nghiêng mặt sang phải khoảng 30 độ' },
+  { id: 'UP', label: 'HƯỚNG LÊN', detail: 'Ngước mặt lên trên một chút' },
 ];
 
 const getEmployeeName = (employee) =>
-  employee?.full_name || `${employee?.first_name || ''} ${employee?.last_name || ''}`.trim();
+  employee?.full_name || `${employee?.first_name || ''} ${employee?.last_name || ''}`.trim() || 'Nhân viên';
 
-const getEmployeeId = (employee) => employee?._id || employee?.employee_id || employee?.employee_code;
+const getEmployeeId = (employee) => employee?.employee_code || employee?.employee_id || employee?._id || 'N/A';
 
 export default function RegistrationState({ employee, terminalId, captureEmbedding, onCancel, onComplete }) {
   const { width, height } = useWindowDimensions();
@@ -32,29 +31,27 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
     setError(null);
 
     try {
-      const employeeId = getEmployeeId(employee);
+      const employeeId = employee?._id || employee?.employee_id;
       const fullName = getEmployeeName(employee);
 
       if (!employeeId) {
-        throw new Error('Missing employee id');
+        throw new Error('Thiếu ID nhân viên để đăng ký');
       }
       if (!captureEmbedding) {
-        throw new Error('Camera capture is not available');
+        throw new Error('Camera không sẵn sàng để chụp');
       }
 
-      // The four visual steps are a positioning guide; one embedding is captured
-      // after the guide completes. Multi-angle enrollment can average per-step captures.
       const result = await captureEmbedding();
       const embedding = Array.isArray(result) ? result : result?.embedding;
 
       if (!Array.isArray(embedding) || embedding.length === 0) {
-        throw new Error('Khong trich xuat duoc dac trung khuon mat hop le');
+        throw new Error('Không trích xuất được vector khuôn mặt hợp lệ. Vui lòng thử lại.');
       }
 
       await attendanceApi.enrollFace(employeeId, fullName, embedding, terminalId);
       setIsFinished(true);
     } catch (err) {
-      setError(err?.message || 'Loi khi luu du lieu dang ky');
+      setError(err?.message || 'Lỗi khi lưu dữ liệu đăng ký');
     } finally {
       setIsSaving(false);
     }
@@ -63,12 +60,11 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
   useEffect(() => {
     const pulse = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.1, duration: 1000, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 1000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1.05, duration: 900, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
       ])
     );
     pulse.start();
-
     return () => pulse.stop();
   }, [pulseAnim]);
 
@@ -104,16 +100,17 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
   if (isFinished) {
     return (
       <View style={styles.container}>
-        <View style={styles.successBox}>
-          <CheckCircle color={Theme.colors.green.container} size={80} />
-          <Text style={styles.successTitle}>DANG KY THANH CONG</Text>
-          <Text style={styles.successDetail}>
-            Nhan vien: {getEmployeeName(employee)}
-            {'\n'}
-            Du lieu khuon mat da duoc luu tru an toan tai may.
+        <View style={styles.cardBox}>
+          <View style={[styles.statusIconBadge, { backgroundColor: 'rgba(16, 185, 129, 0.15)', borderColor: 'rgba(16, 185, 129, 0.4)' }]}>
+            <CheckCircle2 color="#10B981" size={48} />
+          </View>
+          <Text style={[styles.cardTitle, { color: '#10B981' }]}>ĐĂNG KÝ THÀNH CÔNG</Text>
+          <Text style={styles.cardDetail}>
+            Nhân viên: <Text style={{ color: '#F8FAFC', fontWeight: '700' }}>{getEmployeeName(employee)}</Text>
+            {'\n'}Dữ liệu biometric đã được mã hóa an toàn tại máy chấm công.
           </Text>
-          <TouchableOpacity style={styles.finishBtn} onPress={onComplete}>
-            <Text style={styles.finishBtnText}>HOAN TAT</Text>
+          <TouchableOpacity style={styles.finishBtn} onPress={onComplete} activeOpacity={0.8}>
+            <Text style={styles.finishBtnText}>HOÀN TẤT</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -123,69 +120,99 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
   if (error) {
     return (
       <View style={styles.container}>
-        <View style={styles.successBox}>
-          <AlertCircle color="#FF4444" size={80} />
-          <Text style={[styles.successTitle, styles.errorTitle]}>LOI DANG KY</Text>
-          <Text style={styles.successDetail}>{error}</Text>
-          <TouchableOpacity style={[styles.finishBtn, styles.errorBtn]} onPress={onCancel}>
-            <Text style={styles.finishBtnText}>QUAY LAI</Text>
+        <View style={styles.cardBox}>
+          <View style={[styles.statusIconBadge, { backgroundColor: 'rgba(239, 68, 68, 0.15)', borderColor: 'rgba(239, 68, 68, 0.4)' }]}>
+            <AlertCircle color="#EF4444" size={48} />
+          </View>
+          <Text style={[styles.cardTitle, { color: '#EF4444' }]}>LỖI ĐĂNG KÝ</Text>
+          <Text style={styles.cardDetail}>{error}</Text>
+          <TouchableOpacity style={[styles.finishBtn, styles.errorBtn]} onPress={onCancel} activeOpacity={0.8}>
+            <Text style={styles.finishBtnText}>QUAY LẠI</Text>
           </TouchableOpacity>
         </View>
       </View>
     );
   }
 
-  const frameSize = Math.min(Math.min(width, height) * 0.65, 270);
+  const isLandscape = width > height;
+  const frameHeight = Math.min(Math.max(height * (isLandscape ? 0.30 : 0.33), 160), 250);
+  const frameWidth = Math.min(frameHeight * 0.74, width * 0.68);
 
   return (
     <View style={styles.container}>
+      {/* Employee Pill Header */}
       <View style={styles.employeeHeader}>
-        <Text style={styles.registeringText}>DANG DANG KY CHO:</Text>
-        <Text style={styles.employeeNameText}>{getEmployeeName(employee)}</Text>
-        <Text style={styles.employeeIdText}>ID: {getEmployeeId(employee)}</Text>
-      </View>
-
-      <View style={[styles.enrollFrame, { width: frameSize, height: frameSize, borderRadius: frameSize / 2 }]}>
-        <Animated.View style={[styles.guideCircle, { width: frameSize * 0.78, height: frameSize * 0.78, borderRadius: (frameSize * 0.78) / 2, transform: [{ scale: pulseAnim }] }]} />
-        <View style={styles.hudOverlay}>
-          <View style={[styles.corner, styles.topLeft]} />
-          <View style={[styles.corner, styles.topRight]} />
-          <View style={[styles.corner, styles.bottomLeft]} />
-          <View style={[styles.corner, styles.bottomRight]} />
-
-          <View style={styles.stepIndicator}>
-            <Fingerprint color={Theme.colors.green.container} size={24} />
-            <Text style={styles.stepText}>STEP {currentStep + 1}/{STEPS.length}</Text>
-          </View>
+        <View style={styles.employeeAvatarBadge}>
+          <User color="#38BDF8" size={16} />
         </View>
-        <User color={Theme.colors.onSurface} size={110} opacity={0.3} />
-
-        {isSaving && (
-          <View style={[styles.savingOverlay, { borderRadius: frameSize / 2 }]}>
-            <ActivityIndicator color={Theme.colors.green.container} size="large" />
-            <Text style={styles.savingText}>DANG MA HOA...</Text>
-          </View>
-        )}
+        <View style={styles.employeeInfoCol}>
+          <Text style={styles.registeringSub}>ĐĂNG KÝ KHUÔN MẶT</Text>
+          <Text style={styles.employeeNameText} numberOfLines={1}>
+            {getEmployeeName(employee)} <Text style={styles.employeeIdText}>({getEmployeeId(employee)})</Text>
+          </Text>
+        </View>
       </View>
 
-      <View style={styles.guideContent}>
-        <Text style={styles.guideTitle}>{STEPS[currentStep].label}</Text>
+      {/* Modern Oval Guide Frame */}
+      <View style={styles.guideFrameArea}>
+        <Animated.View
+          style={[
+            styles.enrollOval,
+            {
+              width: frameWidth,
+              height: frameHeight,
+              borderRadius: frameWidth / 2,
+              transform: [{ scale: pulseAnim }],
+            },
+          ]}
+        >
+          {/* Step Pill Overlay */}
+          <View style={styles.stepBadge}>
+            <Fingerprint color="#10B981" size={13} />
+            <Text style={styles.stepBadgeText}>
+              BƯỚC {currentStep + 1}/{STEPS.length}
+            </Text>
+          </View>
+
+          {isSaving && (
+            <View style={[styles.savingOverlay, { borderRadius: frameWidth / 2 }]}>
+              <ActivityIndicator color="#38BDF8" size="small" />
+              <Text style={styles.savingText}>Đang mã hóa & lưu trữ...</Text>
+            </View>
+          )}
+        </Animated.View>
+      </View>
+
+      {/* Guide Instructions & Progress Bar Card */}
+      <View style={[styles.instructionCard, { width: Math.min(width * 0.88, 380) }]}>
+        <View style={styles.guideStepRow}>
+          <Sparkles color="#38BDF8" size={15} />
+          <Text style={styles.guideTitle}>{STEPS[currentStep].label}</Text>
+        </View>
         <Text style={styles.guideDetail}>{STEPS[currentStep].detail}</Text>
 
         <View style={styles.progressContainer}>
           <View style={styles.progressBarBg}>
-            <Animated.View style={[styles.progressBarFill, { width: barWidth.interpolate({
-              inputRange: [0, 100],
-              outputRange: ['0%', '100%'],
-            }) }]} />
+            <Animated.View
+              style={[
+                styles.progressBarFill,
+                {
+                  width: barWidth.interpolate({
+                    inputRange: [0, 100],
+                    outputRange: ['0%', '100%'],
+                  }),
+                },
+              ]}
+            />
           </View>
           <Text style={styles.percentageText}>{progress}%</Text>
         </View>
-      </View>
 
-      <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
-        <Text style={styles.cancelBtnText}>HUY BO</Text>
-      </TouchableOpacity>
+        <TouchableOpacity style={styles.cancelBtn} onPress={onCancel} activeOpacity={0.7}>
+          <X color="#94A3B8" size={14} />
+          <Text style={styles.cancelBtnText}>HỦY BỎ</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -195,175 +222,224 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 20,
+    justifyContent: 'space-evenly',
+    paddingVertical: 10,
+    zIndex: 20,
+    elevation: 20,
   },
   employeeHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
+    gap: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.3)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 4,
   },
-  registeringText: {
-    color: Theme.colors.onSurfaceVariant,
-    fontSize: 10,
-    letterSpacing: 2,
-    fontFamily: 'monospace',
-  },
-  employeeNameText: {
-    color: '#FFF',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  employeeIdText: {
-    color: Theme.colors.green.container,
-    fontSize: 12,
-    fontFamily: 'monospace',
-  },
-  enrollFrame: {
-    borderWidth: 2,
-    borderColor: Theme.colors.green.container,
-    backgroundColor: 'rgba(52, 255, 141, 0.05)',
+  employeeAvatarBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(56, 189, 248, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    ...Glows.green,
   },
-  guideCircle: {
-    position: 'absolute',
+  employeeInfoCol: {
+    justifyContent: 'center',
+  },
+  registeringSub: {
+    color: '#38BDF8',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  employeeNameText: {
+    color: '#F8FAFC',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  employeeIdText: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  guideFrameArea: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  enrollOval: {
+    borderWidth: 2.5,
+    borderColor: '#10B981',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingTop: 12,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    elevation: 6,
+  },
+  stepBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(96, 255, 153, 0.3)',
-    borderStyle: 'dashed',
+    borderColor: 'rgba(16, 185, 129, 0.4)',
   },
-  hudOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    padding: 20,
+  stepBadgeText: {
+    color: '#34D399',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   savingOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(10, 10, 15, 0.8)',
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    zIndex: 20,
+    gap: 8,
+    zIndex: 25,
   },
   savingText: {
-    color: Theme.colors.green.container,
+    color: '#38BDF8',
     fontSize: 12,
-    fontWeight: 'bold',
-    fontFamily: 'monospace',
+    fontWeight: '700',
   },
-  corner: {
-    position: 'absolute',
-    width: 20,
-    height: 20,
-    borderColor: Theme.colors.green.container,
-  },
-  topLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3 },
-  topRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3 },
-  bottomLeft: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3 },
-  bottomRight: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3 },
-  stepIndicator: {
-    flexDirection: 'row',
+  instructionCard: {
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
     alignItems: 'center',
     gap: 8,
-    position: 'absolute',
-    top: 20,
-    left: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 8,
   },
-  stepText: {
-    color: Theme.colors.green.container,
-    fontSize: 10,
-    fontWeight: 'bold',
-    fontFamily: 'monospace',
-  },
-  guideContent: {
+  guideStepRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    width: '80%',
+    gap: 6,
   },
   guideTitle: {
-    color: Theme.colors.green.container,
-    fontSize: 24,
-    fontWeight: '900',
-    letterSpacing: 4,
-    ...Glows.green,
+    color: '#F8FAFC',
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 0.8,
   },
   guideDetail: {
-    color: Theme.colors.onSurfaceVariant,
+    color: '#94A3B8',
     fontSize: 12,
     textAlign: 'center',
-    fontFamily: 'monospace',
   },
   progressContainer: {
-    width: '100%',
-    marginTop: 10,
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 10,
+    width: '100%',
+    marginTop: 4,
   },
   progressBarBg: {
-    width: '100%',
-    height: 4,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    borderRadius: 2,
+    flex: 1,
+    height: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 3,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: Theme.colors.green.container,
-    ...Glows.green,
+    backgroundColor: '#10B981',
+    borderRadius: 3,
   },
   percentageText: {
-    color: Theme.colors.green.container,
-    fontSize: 9,
-    fontFamily: 'monospace',
+    color: '#10B981',
+    fontSize: 11,
+    fontWeight: '700',
+    minWidth: 32,
+    textAlign: 'right',
   },
   cancelBtn: {
-    padding: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   cancelBtnText: {
-    color: Theme.colors.onSurfaceVariant,
-    fontSize: 11,
-    letterSpacing: 2,
-    textDecorationLine: 'underline',
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
   },
-  successBox: {
-    flex: 1,
+  cardBox: {
+    width: '88%',
+    maxWidth: 380,
+    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    gap: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  statusIconBadge: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 20,
-    padding: 30,
+    borderWidth: 2,
+    marginBottom: 4,
   },
-  successTitle: {
-    color: Theme.colors.green.container,
-    fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: 2,
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: 0.5,
     textAlign: 'center',
-    ...Glows.green,
   },
-  successDetail: {
-    color: Theme.colors.onSurfaceVariant,
-    fontSize: 14,
+  cardDetail: {
+    color: '#CBD5E1',
+    fontSize: 13,
     textAlign: 'center',
     lineHeight: 20,
   },
   finishBtn: {
-    marginTop: 20,
-    backgroundColor: Theme.colors.green.container,
-    paddingHorizontal: 40,
-    paddingVertical: 15,
-    borderRadius: 2,
-    ...Glows.green,
+    backgroundColor: '#0284C7',
+    paddingVertical: 12,
+    paddingHorizontal: 32,
+    borderRadius: 14,
+    marginTop: 8,
+    width: '100%',
+    alignItems: 'center',
   },
   finishBtnText: {
-    color: Theme.colors.background,
-    fontWeight: '900',
-    fontSize: 16,
-    letterSpacing: 2,
-  },
-  errorTitle: {
-    color: '#FF4444',
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 14,
+    letterSpacing: 0.5,
   },
   errorBtn: {
-    backgroundColor: '#FF4444',
+    backgroundColor: '#EF4444',
   },
 });

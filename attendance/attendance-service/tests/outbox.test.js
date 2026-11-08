@@ -184,3 +184,95 @@ test('Outbox API: Protected endpoints return DLQ list, stats, and allow manual r
     assert.equal(reloaded.retry_count, 0);
 });
 
+test('Outbox: malformed unmapped employee_id is moved directly to dead_letter without network request', async () => {
+    let networkCalled = false;
+    const originalPost = axios.post;
+    axios.post = async () => {
+        networkCalled = true;
+        return { status: 200, data: { success: true } };
+    };
+
+    try {
+        const event = await enqueueAttendanceEvent({
+            employee_id: 'EMP-TEST-LIVE-999',
+            check_in: new Date(),
+            device_id: 'Kiosk-FaceTest-9457',
+        });
+
+        const result = await processOutboxBatch();
+        assert.equal(result.processed, 0);
+        assert.equal(result.errors, 1);
+        assert.equal(networkCalled, false, 'Network MUST NOT be called for invalid employee_id format');
+
+        const saved = await AttendanceOutbox.findOne({ event_id: event.event_id });
+        assert.equal(saved.status, 'dead_letter');
+        assert.equal(saved.reconciliation_status, 'unresolvable');
+        assert.ok(saved.last_error.includes('Invalid employee_id format'));
+        assert.ok(saved.error_details);
+    } finally {
+        axios.post = originalPost;
+    }
+});
+
+test('Outbox: replay rejects unresolvable dead_letter event', async () => {
+    const event = await AttendanceOutbox.create({
+        event_id: 'DLQ-UNRESOLVABLE-999',
+        event_type: 'attendance.checked_in',
+        payload: { employee_id: 'EMP-TEST-LIVE-999', check_in: new Date() },
+        status: 'dead_letter',
+        retry_count: 5,
+        max_retries: 5,
+        last_error: 'Unresolvable',
+    });
+
+    const { replayDeadLetterEvent } = require('../src/services/outbox.service');
+    await assert.rejects(
+        async () => {
+            await replayDeadLetterEvent(event.event_id);
+        },
+        (err) => {
+            assert.ok(err.message.includes('Cannot replay'));
+            return true;
+        }
+    );
+
+    const saved = await AttendanceOutbox.findOne({ event_id: event.event_id });
+    assert.equal(saved.status, 'dead_letter');
+    assert.equal(saved.reconciliation_status, 'unresolvable');
+});
+
+test('Outbox: sensitive response data is sanitized in last_error and error_details', async () => {
+    const originalPost = axios.post;
+    axios.post = async () => {
+        const err = new Error('Request failed with status code 400');
+        err.response = {
+            status: 400,
+            data: {
+                message: 'Invalid signature with secret=supersecret123',
+                token: 'jwt-access-token-secret-xyz',
+                details: {
+                    apiKey: 'sensitive-api-key-999',
+                    user: 'admin',
+                },
+            },
+        };
+        throw err;
+    };
+
+    try {
+        const event = await enqueueAttendanceEvent({
+            employee_id: 'EMP-OUTBOX-SENSITIVE',
+            check_in: new Date(),
+        });
+
+        await processOutboxBatch();
+
+        const saved = await AttendanceOutbox.findOne({ event_id: event.event_id });
+        assert.equal(saved.status, 'failed');
+        assert.ok(!saved.last_error.includes('supersecret123'), 'Secret must be redacted');
+        assert.equal(saved.error_details.token, '[REDACTED]', 'Token must be redacted');
+    } finally {
+        axios.post = originalPost;
+    }
+});
+

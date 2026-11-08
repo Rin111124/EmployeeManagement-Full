@@ -40,6 +40,9 @@ router.post(
     attendanceController.createAttendance
 );
 router.get('/history', validate(historyQuerySchema, 'query'), attendanceController.getHistory);
+router.get('/suspicious', authorize(...MANAGEMENT_ROLES), attendanceController.getSuspicious);
+router.post('/detect-missing-checkouts', authorize(...MANAGEMENT_ROLES), attendanceController.detectMissingCheckoutsHandler);
+router.patch('/:id/review', authorize(...MANAGEMENT_ROLES), validate(attendanceIdParamSchema, 'params'), attendanceController.reviewAttendance);
 router
     .route('/:id')
     .get(authorize(...MANAGEMENT_ROLES), validate(attendanceIdParamSchema, 'params'), attendanceController.getAttendance)
@@ -47,5 +50,6 @@ router
     .delete(authorize(...MANAGEMENT_ROLES), validate(attendanceIdParamSchema, 'params'), attendanceController.deleteAttendance);
 router.get('/reports/daily', authorize(...MANAGEMENT_ROLES), validate(dailyReportQuerySchema, 'query'), attendanceController.dailyReport);
 router.get('/reports/monthly', authorize(...MANAGEMENT_ROLES), validate(monthlyReportQuerySchema, 'query'), attendanceController.monthlyReport);
+router.get('/reports/unassigned-shifts', authorize(...MANAGEMENT_ROLES), attendanceController.unassignedShiftsReport);
 
 module.exports = router;

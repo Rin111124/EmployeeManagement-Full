@@ -41,8 +41,13 @@ async function bootstrap() {
 
         const { startAttendanceDirectorySync } = require('./services/attendanceDirectorySync.service');
         const { startRetentionWorker } = require('./workers/retention.worker');
+        const { startScheduler } = require('./jobs/scheduler');
+        const { syncOrganizationChatGroups } = require('./services/chat.service');
         startAttendanceDirectorySync();
         startRetentionWorker();
+        syncOrganizationChatGroups().catch((err) => {
+            logger.warn('Failed to auto-sync org chat groups on bootstrap', { error: err.message });
+        });
 
         httpServer.listen(env.port, '0.0.0.0', () => {
             logger.info('Server network interface bound', { 
@@ -56,6 +61,9 @@ async function bootstrap() {
             console.log(`🌐 Network: http://${localIp}:${env.port}`);
             console.log(`⚡ WebSocket: Bật (socket.io)`);
             console.log('='.repeat(50) + '\n');
+
+            // Khởi động scheduled jobs sau khi server đã lắng nghe thành công
+            startScheduler();
         });
 
         // 5. Khởi động BullMQ workers (graceful — chỉ start nếu Redis sẵn sàng)

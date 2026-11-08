@@ -55,6 +55,7 @@ exports.enrollFace = async (req, res) => {
                 full_name,
                 face_embedding: encryptedEmbedding, // Encrypted
                 embedding_version: process.env.APP_ENCRYPTION_KEY_VERSION || 'v1',
+                status: 'Active',
                 last_sync: Date.now()
             },
             { upsert: true, new: true }
@@ -62,6 +63,10 @@ exports.enrollFace = async (req, res) => {
 
 
         console.log(`[Registration] Face enrolled for employee ${employee_id}`);
+        try {
+            const { invalidateVectorCache } = require('./attendance.controller');
+            invalidateVectorCache();
+        } catch (_err) {}
 
         // 2. Thông báo ngược lại cho hệ thống Admin (Kết nối)
         if (env.adminUrl && env.nodeEnv !== 'test') {

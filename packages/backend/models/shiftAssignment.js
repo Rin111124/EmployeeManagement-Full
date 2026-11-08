@@ -1,13 +1,7 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
+const { startOfDay: normalizeWorkDate } = require('../utils/date');
 
 const { Schema } = mongoose;
-
-function normalizeWorkDate(value) {
-    if (!value) return value;
-    const date = new Date(value);
-    date.setUTCHours(0, 0, 0, 0);
-    return date;
-}
 
 const shiftAssignmentSchema = new Schema(
     {

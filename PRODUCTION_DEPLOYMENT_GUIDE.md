@@ -123,11 +123,20 @@ COOKIE_SAME_SITE=lax
 SYNC_SECRET=CHANGE_TO_32_RANDOM_CHARS
 AI_API_KEY=CHANGE_TO_RANDOM_AI_SERVICE_KEY
 
-CHATBOT_PROVIDER=gemini
-GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-pro
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-5.2
+# Chatbot Configuration (Zero Cloud Egress / On-Premises)
+# Lua chon 1: Local LLM qua Ollama noi bo (OLLAMA_HOST chi chap nhan loopback hoac RFC1918 private IP)
+CHATBOT_PROVIDER=ollama
+OLLAMA_HOST=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:3b
+OLLAMA_NUM_GPU=0
+OLLAMA_TIMEOUT_MS=15000
+
+# Lua chon 2: Che do CSDL Noi bo sieu toc (Khuyen nghi neu uu tien phan hoi <50ms hoac may chu khong chay Ollama)
+# CHATBOT_PROVIDER=offline
+
+# Chatbot Rate Limiting (Bao ve tai may chu theo nguoi dung xac thuc)
+CHATBOT_RATE_LIMIT_WINDOW_MS=60000
+CHATBOT_RATE_LIMIT_MAX=30
 ```
 
 Neu chi chay thu nghiem trong LAN bang HTTP, khong dat `NODE_ENV=production`.
@@ -234,21 +243,21 @@ kiosk-app-v1.0.0.apk
 Sua file employee app `.env`:
 
 ```powershell
-notepad attendance-system\employee-mobile-app\.env
+notepad attendance\employee-mobile-app\.env
 ```
 
-Vi du:
+Vi du (Production bat buoc dung HTTPS vi usesCleartextTraffic: false):
 
 ```env
-EXPO_PUBLIC_API_HOST=192.168.1.25
-EXPO_PUBLIC_ADMIN_URL=http://192.168.1.25:5000/api/v1
+# URL ket noi an toan HTTPS (qua Nginx reverse proxy hoac Tailscale Serve)
+EXPO_PUBLIC_ADMIN_URL=https://hrms-server.your-tailnet.ts.net/api/v1
 ```
 
 Build APK:
 
 ```powershell
-cd attendance-system\employee-mobile-app
-eas build -p android --profile preview
+cd attendance\employee-mobile-app
+npx eas build -p android --profile preview
 ```
 
 Tai file APK tu link EAS tra ve, dat ten:

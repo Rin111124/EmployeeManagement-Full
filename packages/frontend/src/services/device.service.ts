@@ -69,6 +69,10 @@ const deviceService = {
 
   getLatestFrame: async (id: string) => {
     return apiGet(`/devices/${id}/latest-frame`);
+  },
+
+  simulateFrame: async (id: string) => {
+    return apiPost(`/devices/${id}/simulate-frame`, {});
   }
 };
 

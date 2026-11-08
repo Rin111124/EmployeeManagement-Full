@@ -94,6 +94,39 @@ async function updateEmployee(id, payload) {
     return revealSensitiveFields(employee);
 }
 
+async function updateOwnProfile(id, payload) {
+    if (!id) {
+        throw new AppError('Employee profile not found for user', 400);
+    }
+
+    const safeUpdate = {};
+    if (payload.contact) {
+        if (payload.contact.phone !== undefined) safeUpdate['contact.phone'] = payload.contact.phone;
+        if (payload.contact.email !== undefined) safeUpdate['contact.email'] = payload.contact.email;
+        if (payload.contact.current_address !== undefined) safeUpdate['contact.current_address'] = payload.contact.current_address;
+        if (payload.contact.permanent_address !== undefined) safeUpdate['contact.permanent_address'] = payload.contact.permanent_address;
+    }
+    if (payload.phone !== undefined) safeUpdate['contact.phone'] = payload.phone;
+    if (payload.email !== undefined) safeUpdate['contact.email'] = payload.email;
+    if (payload.current_address !== undefined) safeUpdate['contact.current_address'] = payload.current_address;
+    if (payload.permanent_address !== undefined) safeUpdate['contact.permanent_address'] = payload.permanent_address;
+
+    if (Object.keys(safeUpdate).length === 0) {
+        throw new AppError('No valid profile fields provided for update', 400);
+    }
+
+    const employee = await Employee.findByIdAndUpdate(id, { $set: safeUpdate }, {
+        returnDocument: 'after',
+        runValidators: true,
+    }).select(SENSITIVE_SELECT);
+
+    if (!employee) {
+        throw new AppError('Employee not found', 404);
+    }
+
+    return revealSensitiveFields(employee);
+}
+
 async function deleteEmployee(id) {
     const employee = await Employee.findByIdAndDelete(id);
     if (!employee) {
@@ -174,6 +207,7 @@ async function addFaceData(id, faceData) {
 module.exports = {
     createEmployee,
     updateEmployee,
+    updateOwnProfile,
     deleteEmployee,
     getEmployee,
     listEmployees,

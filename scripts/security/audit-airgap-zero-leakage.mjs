@@ -118,7 +118,7 @@ check('Kiosk Mobile tự động xóa vĩnh viễn ảnh khuôn mặt sau trích
     if (!fs.existsSync(captureServicePath)) throw new Error('Không tìm thấy capturePhotoFeatures.js');
     const content = fs.readFileSync(captureServicePath, 'utf8');
 
-    if (!content.includes('deletePhoto(photo.uri)') || !content.includes('Captured face image could not be deleted')) {
+    if (!content.includes('deletePhoto(') || !content.includes('Captured face image could not be deleted')) {
         throw new Error('Thiếu cơ chế tự động xóa ảnh tạm fail-closed trên Kiosk');
     }
     return 'Cơ chế tự hủy ảnh tạm (deletePhoto trong khối finally) hoạt động fail-closed.';

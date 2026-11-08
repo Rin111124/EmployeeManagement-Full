@@ -82,7 +82,7 @@ const deviceSchema = new mongoose.Schema({
   timestamps: true
 });
 
-deviceSchema.index({ ip_address: 1 }, { unique: true });
+deviceSchema.index({ ip_address: 1 });
 deviceSchema.index({ device_name: 'text' });
 
 const Device = mongoose.model('Device', deviceSchema);

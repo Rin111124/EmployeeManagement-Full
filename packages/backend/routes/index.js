@@ -15,6 +15,10 @@ const dashboardRoutes = require('./dashboard.routes');
 const deviceRoutes = require('./device.routes');
 const biometricRoutes = require('./biometric.routes');
 const chatbotRoutes = require('./chatbot.routes');
+const holidayRoutes = require('./holiday.routes');
+const attendanceDisputeRoutes = require('./attendanceDispute.routes');
+const grievanceRoutes = require('./grievance.routes');
+const chatRoutes = require('./chat.routes');
 
 // ── Generic CRUD routes (factory-generated) ───────────────────────────────────
 const {
@@ -83,6 +87,10 @@ router.use('/settings', settingRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/devices', deviceRoutes);
 router.use('/chatbot', chatbotRoutes);
+router.use('/holidays', holidayRoutes);
+router.use('/attendance-disputes', attendanceDisputeRoutes);
+router.use('/grievances', grievanceRoutes);
+router.use('/conversations', chatRoutes);
 
 // Biometric (mounted at root /api/v1/ for legacy device compatibility)
 router.use('/', biometricRoutes);

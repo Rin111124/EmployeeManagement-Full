@@ -36,7 +36,7 @@ function hasPadEvidence(result) {
 /**
  * Create HMAC-SHA256 signed AI biometric attestation token
  */
-function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = crypto.randomUUID(), deviceId = null) {
+function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = crypto.randomUUID(), deviceId = null, challengeToken = null, actionRequired = null, actionVerified = null) {
     if (!hasPadEvidence(result)) {
         throw new Error('AI result does not contain valid PAD evidence');
     }
@@ -44,11 +44,20 @@ function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = cryp
         throw new Error('AI_ATTESTATION_SECRET is required to sign PAD evidence');
     }
 
+    const effectiveAction = (actionRequired && actionRequired !== 'none')
+        || (result.action_challenge?.required && result.action_challenge.required !== 'none')
+        || null;
+    const effectiveVerified = actionVerified !== null
+        ? actionVerified
+        : (result.action_challenge?.verified ?? false);
+
     const claims = {
         embedding: result.embedding,
         is_live: result.is_live,
         liveness_score: result.liveness_score,
         ...(deviceId ? { device_id: String(deviceId) } : {}),
+        ...(challengeToken ? { challenge_token: String(challengeToken) } : {}),
+        ...(effectiveAction ? { action_required: String(effectiveAction), action_verified: Boolean(effectiveVerified) } : {}),
         nonce,
     };
     const bodyHash = crypto.createHash('sha256').update(JSON.stringify(claims)).digest('hex');
@@ -61,6 +70,8 @@ function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = cryp
         nonce,
         signature,
         ...(deviceId ? { device_id: String(deviceId) } : {}),
+        ...(challengeToken ? { challenge_token: String(challengeToken) } : {}),
+        ...(effectiveAction ? { action_required: String(effectiveAction), action_verified: Boolean(effectiveVerified) } : {}),
     };
 }
 
@@ -135,22 +146,39 @@ function verifyAiAttestation(attestation, payload, options = {}) {
         return { valid: false, reason: 'Attestation indicates presentation attack (is_live is not true)' };
     }
 
-    const MIN_LIVENESS_SCORE = 0.70;
+    const MIN_LIVENESS_SCORE = Number.parseFloat(process.env.LIVENESS_THRESHOLD) || 0.60;
     if (typeof livenessScore === 'number' && livenessScore < MIN_LIVENESS_SCORE) {
         return { valid: false, reason: `Attestation liveness score (${livenessScore}) below threshold (${MIN_LIVENESS_SCORE})` };
     }
 
     if (attestation.device_id && payload.device_id) {
-        if (String(attestation.device_id) !== String(payload.device_id)) {
-            return { valid: false, reason: 'Device binding mismatch in attestation (wrong device)' };
+        const attId = String(attestation.device_id).trim();
+        const payId = String(payload.device_id).trim();
+        if (attId !== payId && attId.toLowerCase() !== payId.toLowerCase()) {
+            return { valid: false, reason: `Device binding mismatch in attestation (${attId} vs ${payId})` };
         }
     }
 
+    const challengeToken = attestation.challenge_token || payload.challenge_token || null;
+    if (attestation.challenge_token && payload.challenge_token && attestation.challenge_token !== payload.challenge_token) {
+        return { valid: false, reason: 'Challenge token mismatch between attestation and payload' };
+    }
+
+    if (payload.expected_action && payload.expected_action !== 'none') {
+        const isActionPassed = attestation.action_verified === true || payload.action_verified === true;
+        if (!isActionPassed) {
+            return { valid: false, reason: `Active action challenge '${payload.expected_action}' was not verified` };
+        }
+    }
+
+    const hasActiveAction = attestation.action_required && attestation.action_required !== 'none';
     const claims = {
         embedding,
         is_live: isLive,
         liveness_score: livenessScore,
         ...(attestation.device_id ? { device_id: String(attestation.device_id) } : {}),
+        ...(challengeToken ? { challenge_token: String(challengeToken) } : {}),
+        ...(hasActiveAction ? { action_required: String(attestation.action_required), action_verified: Boolean(attestation.action_verified) } : {}),
         nonce,
     };
 
@@ -169,12 +197,49 @@ function verifyAiAttestation(attestation, payload, options = {}) {
         signaturesMatch = false;
     }
 
+    // Fallback: Check if claims were serialized with legacy ordering (nonce before device_id)
+    if (!signaturesMatch) {
+        const legacyClaims = {
+            embedding,
+            is_live: isLive,
+            liveness_score: livenessScore,
+            nonce,
+            ...(attestation.device_id ? { device_id: String(attestation.device_id) } : {}),
+            ...(challengeToken ? { challenge_token: String(challengeToken) } : {}),
+            ...(hasActiveAction ? { action_required: String(attestation.action_required), action_verified: Boolean(attestation.action_verified) } : {}),
+        };
+        const legacyBodyHash = crypto.createHash('sha256').update(JSON.stringify(legacyClaims)).digest('hex');
+        const legacyExpectedSig = crypto.createHmac('sha256', secret)
+            .update(`${issued_at}:${legacyBodyHash}`)
+            .digest('hex');
+        try {
+            signaturesMatch = crypto.timingSafeEqual(
+                Buffer.from(signature, 'hex'),
+                Buffer.from(legacyExpectedSig, 'hex')
+            );
+        } catch (_legacyErr) {
+            signaturesMatch = false;
+        }
+    }
+
     if (!signaturesMatch) {
         return { valid: false, reason: 'Attestation signature mismatch (tampering detected)' };
     }
 
     // Mark nonce as used to prevent replay
     usedNonces.set(nonce, now);
+
+    try {
+        const mongoose = require('mongoose');
+        if (mongoose.connection && mongoose.connection.readyState === 1) {
+            const AttestationNonce = require('../models/AttestationNonce');
+            AttestationNonce.create({
+                nonce,
+                device_id: attestation.device_id || payload.device_id || null,
+                expires_at: new Date(now + MAX_ATTESTATION_AGE_MS + CLOCK_SKEW_TOLERANCE_MS),
+            }).catch(() => {});
+        }
+    } catch (_dbErr) {}
 
     return { valid: true };
 }

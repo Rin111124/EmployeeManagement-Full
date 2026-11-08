@@ -2,6 +2,7 @@ const employeeService = require('../services/employee.service');
 const auditService = require('../services/audit.service');
 const { AUDIT_ACTIONS } = require('../constants/auditActions');
 const asyncHandler = require('../utils/asyncHandler');
+const AppError = require('../utils/AppError');
 const { invalidateFaceCache } = require('../services/attendance.service');
 
 const createEmployee = asyncHandler(async (req, res) => {
@@ -31,6 +32,26 @@ const updateEmployee = asyncHandler(async (req, res) => {
     res.json({
         success: true,
         message: 'Employee updated successfully',
+        data: employee,
+    });
+});
+
+const updateOwnProfile = asyncHandler(async (req, res) => {
+    const employeeId = req.user.employee_id?._id || req.user.employee_id;
+    if (!employeeId) {
+        throw new AppError('No employee profile associated with this user', 400);
+    }
+    const employee = await employeeService.updateOwnProfile(employeeId, req.body);
+    await auditService.logAction({
+        userId: req.user._id,
+        action: AUDIT_ACTIONS.EMPLOYEE_PROFILE_UPDATE_SELF,
+        target: { type: 'Employee', id: employee._id },
+        metadata: { fields: Object.keys(req.body) },
+        req,
+    });
+    res.json({
+        success: true,
+        message: 'Profile updated successfully',
         data: employee,
     });
 });
@@ -82,16 +103,21 @@ const addFaceData = asyncHandler(async (req, res) => {
 const BiometricRequest = require('../models/BiometricRequest');
 
 const confirmBiometrics = asyncHandler(async (req, res) => {
-    // Đánh dấu đã đăng ký bằng cách thêm placeholder vào face_data
-    // Điều này giúp query $size: 0 trong getUnregisteredEmployees hoạt động chính xác
-    const embedding = Array.isArray(req.body.embedding)
-        && req.body.embedding.every((value) => typeof value === 'number')
-        ? req.body.embedding
-        : [];
+    const { embedding } = req.body;
+    // Keep the invariant at the controller boundary too, so this action cannot
+    // mark an employee registered without a usable face vector.
+    if (
+        !Array.isArray(embedding)
+        || embedding.length !== 512
+        || embedding.some((value) => !Number.isFinite(value) || value < -2 || value > 2)
+        || embedding.every((value) => value === 0)
+    ) {
+        throw new AppError('A valid non-zero 512-dimensional face embedding is required', 400);
+    }
 
     const employee = await employeeService.addFaceData(req.params.id, {
         label: 'REGISTERED_AT_KIOSK',
-        provider: 'kiosk',
+        provider: 'insightface',
         embedding,
     });
 
@@ -119,6 +145,7 @@ const confirmBiometrics = asyncHandler(async (req, res) => {
 module.exports = {
     createEmployee,
     updateEmployee,
+    updateOwnProfile,
     deleteEmployee,
     getEmployee,
     listEmployees,

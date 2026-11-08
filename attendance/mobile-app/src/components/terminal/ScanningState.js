@@ -8,8 +8,9 @@ export default function ScanningState() {
   const [pulseAnim] = useState(() => new Animated.Value(1));
 
   const isLandscape = width > height;
-  const targetOvalHeight = Math.min(Math.max(height * (isLandscape ? 0.35 : 0.38), 190), 320);
-  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.72);
+  const minOvalHeight = height < 500 ? 130 : 170;
+  const targetOvalHeight = Math.min(Math.max(height * (isLandscape ? 0.30 : 0.34), minOvalHeight), 270);
+  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.70);
 
   useEffect(() => {
     // Scanning beam up and down animation
@@ -89,9 +90,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: '100%',
+    height: '100%',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
-    paddingVertical: 10,
+    justifyContent: 'space-between',
+    paddingVertical: 12,
   },
   faceGuideArea: {
     alignItems: 'center',

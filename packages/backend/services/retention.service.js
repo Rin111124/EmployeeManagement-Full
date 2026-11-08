@@ -10,6 +10,7 @@ const { logAction } = require('./audit.service');
 const { AUDIT_ACTIONS } = require('../constants/auditActions');
 const AppError = require('../utils/AppError');
 const { maskPII, decryptJSON } = require('../utils/cryptoVault');
+const { syncEmployeeDirectory } = require('./attendanceDirectorySync.service');
 
 /**
  * P1-PRIV-07: Purge face embeddings and biometric data for terminated employees
@@ -42,6 +43,11 @@ async function purgeTerminatedBiometrics(actorId, req) {
             req,
         });
     }
+
+    // Trigger asynchronous sync to Attendance Service to clear biometric vectors in edge database
+    syncEmployeeDirectory().catch((err) => {
+        console.warn('[Retention] Attendance service biometric purge sync notice:', err.message);
+    });
 
     return {
         purged_count: purgedIds.length,
@@ -163,6 +169,10 @@ async function handleSubjectErasureRequest(employeeId, actorId, req) {
             action_type: 'Full PII & Biometric Anonymization and Erasure',
         },
         req,
+    });
+
+    syncEmployeeDirectory().catch((err) => {
+        console.warn('[Retention] Attendance service erasure sync notice:', err.message);
     });
 
     return {

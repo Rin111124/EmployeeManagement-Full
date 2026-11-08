@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, Animated, TouchableOpacity } from 'react-native';
-import { ScanFace, Settings, Wifi, WifiOff, RefreshCw } from 'lucide-react-native';
+import { ScanFace, Settings, Wifi, WifiOff, RefreshCw, Camera, ShieldAlert } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function Header({ 
   status, 
   connectionStatus = 'connected',
+  isDeviceAuthorized = false,
   onRetryConnection,
-  onOpenSettings, 
+  onOpenSettings,
+  cameraFacing = 'front',
+  onToggleCameraFacing,
 }) {
   const insets = useSafeAreaInsets();
   const [pulseAnim] = useState(() => new Animated.Value(0.6));
@@ -16,10 +19,12 @@ export default function Header({
   const isConnected = connectionStatus === 'connected';
   const isConnecting = connectionStatus === 'connecting';
   const isDisconnected = connectionStatus === 'disconnected';
+  const isReady = isConnected && isDeviceAuthorized;
+  const isUnauthorized = isConnected && !isDeviceAuthorized;
 
   useEffect(() => {
     // Soft pulsing animation for connection indicator
-    const pulseDuration = isDisconnected ? 600 : isConnecting ? 800 : 1800;
+    const pulseDuration = isDisconnected ? 600 : (isConnecting || isUnauthorized) ? 900 : 1800;
     const pulseLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1, duration: pulseDuration, useNativeDriver: true }),
@@ -47,36 +52,44 @@ export default function Header({
       pulseLoop.stop();
       if (spinLoop) spinLoop.stop();
     };
-  }, [pulseAnim, spinAnim, connectionStatus, isDisconnected, isConnecting]);
+  }, [pulseAnim, spinAnim, connectionStatus, isDisconnected, isConnecting, isUnauthorized]);
 
   const spin = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
 
-  const statusColor = isConnected 
+  const statusColor = isReady 
     ? '#10B981' // Emerald
-    : isConnecting 
+    : (isConnecting || isUnauthorized)
       ? '#F59E0B' // Amber
       : '#EF4444'; // Rose
 
-  const statusBg = isConnected
+  const statusBg = isReady
     ? 'rgba(16, 185, 129, 0.12)'
-    : isConnecting
+    : (isConnecting || isUnauthorized)
       ? 'rgba(245, 158, 11, 0.15)'
       : 'rgba(239, 68, 68, 0.15)';
 
-  const statusBorder = isConnected
+  const statusBorder = isReady
     ? 'rgba(16, 185, 129, 0.25)'
-    : isConnecting
+    : (isConnecting || isUnauthorized)
       ? 'rgba(245, 158, 11, 0.3)'
       : 'rgba(239, 68, 68, 0.3)';
 
-  const displayLabel = isConnected 
-    ? (status === 'SCANNING...' ? 'ĐANG QUÉT' : 'TRỰC TUYẾN')
-    : isConnecting 
-      ? 'ĐANG KẾT NỐI' 
-      : 'MẤT KẾT NỐI';
+  const displayLabel = !isConnected 
+    ? (isConnecting ? 'ĐANG KẾT NỐI' : 'MẤT KẾT NỐI')
+    : (!isDeviceAuthorized 
+      ? 'CHƯA KÍCH HOẠT'
+      : (status === 'SCANNING...' ? 'ĐANG QUÉT' : 'TRỰC TUYẾN'));
+
+  const handleBadgePress = () => {
+    if (isUnauthorized && onOpenSettings) {
+      onOpenSettings();
+    } else if (onRetryConnection) {
+      onRetryConnection();
+    }
+  };
 
   return (
     <View style={[styles.headerContainer, { paddingTop: Math.max(insets.top + 8, 16) }]}>
@@ -88,7 +101,7 @@ export default function Header({
           </View>
           <View style={styles.titleWrapper}>
             <Text style={styles.brandTitle} numberOfLines={1}>SECURE KIOSK</Text>
-            <Text style={styles.brandSubtitle} numberOfLines={1}>Điểm Danh Khuôn Mặt AI</Text>
+            <Text style={styles.brandSubtitle} numberOfLines={1}>Điểm danh AI</Text>
           </View>
         </View>
 
@@ -100,10 +113,11 @@ export default function Header({
               styles.statusBadge, 
               { backgroundColor: statusBg, borderColor: statusBorder }
             ]}
-            onPress={onRetryConnection}
+            onPress={handleBadgePress}
             activeOpacity={0.7}
           >
-            {isConnected && <Wifi size={13} color={statusColor} />}
+            {isReady && <Wifi size={13} color={statusColor} />}
+            {isUnauthorized && <ShieldAlert size={13} color={statusColor} />}
             {isConnecting && (
               <Animated.View style={{ transform: [{ rotate: spin }] }}>
                 <RefreshCw size={13} color={statusColor} />
@@ -119,6 +133,18 @@ export default function Header({
             />
             <Text style={[styles.statusLabel, { color: statusColor }]}>{displayLabel}</Text>
           </TouchableOpacity>
+
+          {/* Camera Flip Button (Front <-> Back) */}
+          {onToggleCameraFacing && (
+            <TouchableOpacity 
+              onPress={onToggleCameraFacing} 
+              style={styles.cameraToggleBtn}
+              activeOpacity={0.7}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Camera color="#38BDF8" size={18} />
+            </TouchableOpacity>
+          )}
 
           {/* Settings Button - High Contrast & Guaranteed Visible */}
           <TouchableOpacity 
@@ -227,6 +253,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(56, 189, 248, 0.15)',
     borderWidth: 1.5,
     borderColor: 'rgba(56, 189, 248, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cameraToggleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
   },

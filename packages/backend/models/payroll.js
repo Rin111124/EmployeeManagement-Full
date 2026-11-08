@@ -1,4 +1,4 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 
 const { Schema } = mongoose;
 
@@ -41,7 +41,27 @@ const payrollSchema = new Schema(
             default: 0,
             min: 0,
         },
+        night_allowance: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
         allowance: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+        gross_salary: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+        insurance_deduction: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+        tax_deduction: {
             type: Number,
             default: 0,
             min: 0,

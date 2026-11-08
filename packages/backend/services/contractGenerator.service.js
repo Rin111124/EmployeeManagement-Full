@@ -4,27 +4,28 @@
  */
 
 const formatVND = (amount) => {
-  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(amount);
+  const num = Number(amount || 0);
+  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(num);
 };
 
 const numberToVietnameseWords = (number) => {
-  const units = ["", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
-  const units_en = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  const num = Number(number || 0);
   
   // This is a very simplified version for common salary ranges (millions)
-  if (number >= 1000000 && number < 100000000) {
-    const millions = Math.floor(number / 1000000);
+  if (num >= 1000000 && num < 100000000) {
+    const millions = Math.floor(num / 1000000);
     const vn = `${millions} triệu đồng`;
     const en = `${millions} million VND`;
-    return `${number.toLocaleString()} VND (${vn} / ${en})`;
+    return `${num.toLocaleString('vi-VN')} VND (${vn} / ${en})`;
   }
   
-  return `${number.toLocaleString()} VND`;
+  return `${num.toLocaleString('vi-VN')} VND`;
 };
 
 const formatDate = (dateStr) => {
   if (!dateStr) return 'N/A';
   const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return 'N/A';
   const day = String(date.getDate()).padStart(2, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const year = date.getFullYear();
@@ -33,25 +34,33 @@ const formatDate = (dateStr) => {
   return `${day}/${month}/${year} (ngày ${day} tháng ${month} năm ${year} / ${monthNames[date.getMonth()]} ${day}, ${year})`;
 };
 
-const generateMarkdownContract = (data) => {
+const generateMarkdownContract = (data = {}) => {
   const warnings = [];
+  const comp = data.compensation || {};
+  const job = data.job || {};
+  const emp = data.employee || {};
+  const comp_info = data.company || {};
+  const terms = data.terms || {};
+  const meta = data.metadata || {};
 
   // Validation
-  if (data.compensation.basic_salary < 4960000) {
+  const basicSalary = Number(comp.basic_salary || 0);
+  if (basicSalary < 4960000) {
     warnings.push('Mức lương cơ bản thấp hơn mức lương tối thiểu vùng 1 (4,960,000 VND). / Basic salary is below regional minimum wage.');
   }
-  if (data.contract_type === 'fixed_term' && (!data.job.end_date)) {
+  if (data.contract_type === 'fixed_term' && (!job.end_date)) {
     warnings.push('Hợp đồng xác định thời hạn phải có ngày kết thúc. / Fixed-term contract must have an end date.');
   }
-  if (data.employee.id_number.length !== 9 && data.employee.id_number.length !== 12) {
+  const idNumber = String(emp.id_number || '');
+  if (idNumber && idNumber !== '...' && idNumber.length !== 9 && idNumber.length !== 12) {
     warnings.push('Số định danh cá nhân phải là 9 hoặc 12 số. / ID number must be 9 or 12 digits.');
   }
 
   let markdown = `---
-contract_number: ${data.metadata.contract_number}
-contract_type: ${data.contract_type}
+contract_number: ${meta.contract_number || 'N/A'}
+contract_type: ${data.contract_type || 'N/A'}
 status: ${data.status || 'Draft'}
-generated_at: ${new Date().toISOString()}
+generated_at: ${meta.signed_date || new Date().toISOString()}
 ---
 
 `;
@@ -69,7 +78,7 @@ generated_at: ${new Date().toISOString()}
   }
 
   markdown += `# HỢP ĐỒNG LAO ĐỘNG / EMPLOYMENT CONTRACT
-## Số / No.: ${data.metadata.contract_number}
+## Số / No.: ${meta.contract_number || 'N/A'}
 
 ---
 
@@ -77,11 +86,11 @@ generated_at: ${new Date().toISOString()}
 
 | | |
 |---|---|
-| **Tên công ty / Company name** | ${data.company.name} / ${data.company.name_en} |
-| **Địa chỉ / Address** | ${data.company.address} |
-| **Mã số thuế / Tax code** | ${data.company.tax_code} |
-| **Đại diện bởi / Represented by** | ${data.company.representative} / ${data.company.representative_en} |
-| **Chức vụ / Position** | ${data.company.position} / ${data.company.position_en} |
+| **Tên công ty / Company name** | ${comp_info.name || '...'} / ${comp_info.name_en || comp_info.name || '...'} |
+| **Địa chỉ / Address** | ${comp_info.address || '...'} |
+| **Mã số thuế / Tax code** | ${comp_info.tax_code || '...'} |
+| **Đại diện bởi / Represented by** | ${comp_info.representative || '...'} / ${comp_info.representative_en || comp_info.representative || '...'} |
+| **Chức vụ / Position** | ${comp_info.position || '...'} / ${comp_info.position_en || comp_info.position || '...'} |
 
 ---
 
@@ -89,72 +98,72 @@ generated_at: ${new Date().toISOString()}
 
 | | |
 |---|---|
-| **Họ và tên / Full name** | ${data.employee.full_name} / ${data.employee.full_name_en} |
-| **Ngày sinh / Date of birth** | ${data.employee.dob} |
-| **Giới tính / Gender** | ${data.employee.gender} |
-| **Số CCCD / ID No.** | ${data.employee.id_number} |
-| **Ngày cấp / Issued date** | ${data.employee.id_issued_date} |
-| **Nơi cấp / Issued place** | ${data.employee.id_issued_place} |
-| **Địa chỉ / Address** | ${data.employee.permanent_address} |
-| **Điện thoại / Phone** | ${data.employee.phone} |
+| **Họ và tên / Full name** | ${emp.full_name || '...'} / ${emp.full_name_en || emp.full_name || '...'} |
+| **Ngày sinh / Date of birth** | ${emp.dob || '...'} |
+| **Giới tính / Gender** | ${emp.gender || '...'} |
+| **Số CCCD / ID No.** | ${emp.id_number || '...'} |
+| **Ngày cấp / Issued date** | ${emp.id_issued_date || '...'} |
+| **Nơi cấp / Issued place** | ${emp.id_issued_place || '...'} |
+| **Địa chỉ / Address** | ${emp.permanent_address || '...'} |
+| **Điện thoại / Phone** | ${emp.phone || '...'} |
 
 ---
 
 ## ĐIỀU 1 — LOẠI HỢP ĐỒNG VÀ THỜI HẠN / ARTICLE 1 — CONTRACT TYPE AND TERM
 
 - Loại hợp đồng / Contract type: ${data.contract_type === 'probation' ? 'Thử việc / Probation' : data.contract_type === 'fixed_term' ? 'Xác định thời hạn / Fixed-term' : 'Không xác định thời hạn / Indefinite'}
-- Ngày bắt đầu / Start date: ${formatDate(data.job.start_date)}
-${data.job.end_date ? `- Ngày kết thúc / End date: ${formatDate(data.job.end_date)}` : ''}
+- Ngày bắt đầu / Start date: ${formatDate(job.start_date)}
+${job.end_date ? `- Ngày kết thúc / End date: ${formatDate(job.end_date)}` : ''}
 
 ## ĐIỀU 2 — CÔNG VIỆC VÀ ĐỊA ĐIỂM / ARTICLE 2 — JOB AND WORKPLACE
 
-- Chức danh / Job title: ${data.job.title} / ${data.job.title_en}
-- Bộ phận / Department: ${data.job.department} / ${data.job.department_en}
-- Địa điểm làm việc / Workplace: ${data.job.workplace} / ${data.job.workplace_en}
+- Chức danh / Job title: ${job.title || '...'} / ${job.title_en || job.title || '...'}
+- Bộ phận / Department: ${job.department || '...'} / ${job.department_en || job.department || '...'}
+- Địa điểm làm việc / Workplace: ${job.workplace || '...'} / ${job.workplace_en || job.workplace || '...'}
 
 ## ĐIỀU 3 — THỜI GIỜ LÀM VIỆC / ARTICLE 3 — WORKING HOURS
 
-- Giờ làm việc / Working hours: ${data.job.working_hours}
-- Ngày làm việc / Working days: ${data.job.working_days}
+- Giờ làm việc / Working hours: ${job.working_hours || '08:00 - 17:00'}
+- Ngày làm việc / Working days: ${job.working_days || 'Thứ Hai - Thứ Sáu / Monday - Friday'}
 
 ## ĐIỀU 4 — LƯƠNG VÀ PHỤ CẤP / ARTICLE 4 — SALARY AND ALLOWANCES
 
-- Lương cơ bản / Basic salary: ${numberToVietnameseWords(data.compensation.basic_salary)}
-- Phụ cấp chức vụ / Position allowance: ${formatVND(data.compensation.position_allowance)}
-- Phụ cấp ăn trưa / Meal allowance: ${formatVND(data.compensation.meal_allowance)}
-- Hình thức trả lương / Payment method: ${data.compensation.payment_method}
-- Ngày trả lương / Payment date: ${data.compensation.payment_date}
+- Lương cơ bản / Basic salary: ${numberToVietnameseWords(comp.basic_salary)}
+- Phụ cấp chức vụ / Position allowance: ${formatVND(comp.position_allowance)}
+- Phụ cấp ăn trưa / Meal allowance: ${formatVND(comp.meal_allowance)}
+- Hình thức trả lương / Payment method: ${comp.payment_method || 'Chuyển khoản / Bank transfer'}
+- Ngày trả lương / Payment date: ${comp.payment_date || 'Ngày 05 hàng tháng / The 5th day of every month'}
 
 ## ĐIỀU 5 — BẢO HIỂM XÃ HỘI / ARTICLE 5 — SOCIAL INSURANCE
 
-${data.compensation.social_insurance ? 
+${comp.social_insurance ? 
   'Bên A đóng bảo hiểm xã hội cho Bên B theo quy định của pháp luật. / Party A shall pay social insurance for Party B as per law.' : 
   'Hợp đồng này không bao gồm bảo hiểm xã hội (theo loại hình hợp đồng). / This contract does not include social insurance (based on contract type).'}
 
 ## ĐIỀU 6 — CHẾ ĐỘ NGHỈ NGƠI / ARTICLE 6 — LEAVE ENTITLEMENTS
 
-- Nghỉ phép năm / Annual leave: ${data.terms.annual_leave_days} ngày/năm (days/year).
+- Nghỉ phép năm / Annual leave: ${terms.annual_leave_days || 12} ngày/năm (days/year).
 - Nghỉ lễ, tết theo quy định / Public holidays as per labor law.
 
 ## ĐIỀU 7 — NGHĨA VỤ CÁC BÊN / ARTICLE 7 — OBLIGATIONS OF PARTIES
 
 Các bên cam kết thực hiện đúng các điều khoản trong hợp đồng này và quy định của Bộ luật Lao động 2019. / Both parties commit to complying with the terms of this contract and the provisions of the 2019 Labor Code.
 
-${data.terms.confidentiality ? `
+${terms.confidentiality ? `
 ## ĐIỀU 8 — ĐIỀU KHOẢN BÍ MẬT / ARTICLE 8 — CONFIDENTIALITY
 
 Bên B cam kết giữ bí mật thông tin kinh doanh của Bên A. / Party B commits to keeping Party A's business information confidential.
 ` : ''}
 
-${data.terms.non_compete ? `
+${terms.non_compete ? `
 ## ĐIỀU 9 — ĐIỀU KHOẢN KHÔNG CẠNH TRANH / ARTICLE 9 — NON-COMPETE
 
-Bên B không làm việc cho đối thủ cạnh tranh trong vòng ${data.terms.non_compete_months} tháng sau khi nghỉ việc. / Party B shall not work for competitors for ${data.terms.non_compete_months} months after termination.
+Bên B không làm việc cho đối thủ cạnh tranh trong vòng ${terms.non_compete_months || 0} tháng sau khi nghỉ việc. / Party B shall not work for competitors for ${terms.non_compete_months || 0} months after termination.
 ` : ''}
 
 ## ĐIỀU 10 — CHẤM DỨT HỢP ĐỒNG / ARTICLE 10 — TERMINATION
 
-Theo quy định của Bộ luật Lao động 2019. Thời gian báo trước: ${data.terms.notice_period_days} ngày. / As per Labor Code 2019. Notice period: ${data.terms.notice_period_days} days.
+Theo quy định của Bộ luật Lao động 2019. Thời gian báo trước: ${terms.notice_period_days || 30} ngày. / As per Labor Code 2019. Notice period: ${terms.notice_period_days || 30} days.
 
 ## ĐIỀU 11 — GIẢI QUYẾT TRANH CHẤP / ARTICLE 11 — DISPUTE RESOLUTION
 
@@ -164,7 +173,7 @@ Mọi tranh chấp sẽ được giải quyết thông qua thương lượng ho�
 
 Hợp đồng được lập thành 02 bản có giá trị pháp lý như nhau. / This contract is made in 02 copies with equal legal validity.
 
-${(data.terms.additional_clauses || []).map((clause, idx) => `
+${(terms.additional_clauses || []).map((clause, idx) => `
 ### Phụ lục ${idx + 1} / Addendum ${idx + 1}
 ${clause}
 `).join('\n')}
@@ -173,14 +182,14 @@ ${clause}
 
 ## CHỮ KÝ / SIGNATURES
 
-Lập tại / Made at: ${data.metadata.signed_place}, ngày / date ${data.metadata.signed_date}
+Lập tại / Made at: ${meta.signed_place || 'Hà Nội'}, ngày / date ${meta.signed_date || formatDate(new Date())}
 
 | BÊN A / PARTY A | BÊN B / PARTY B |
 |:---:|:---:|
 | *(Ký, đóng dấu / Signature & Seal)* | *(Ký / Signature)* |
 | | |
-| **${data.company.representative}** | **${data.employee.full_name}** |
-| ${data.company.position} | ${data.job.title} |
+| **${comp_info.representative || '...'}** | **${emp.full_name || '...'}** |
+| ${comp_info.position || '...'} | ${job.title || '...'} |
 `;
 
   return markdown;

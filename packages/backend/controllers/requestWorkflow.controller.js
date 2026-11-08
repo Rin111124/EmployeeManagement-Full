@@ -79,6 +79,22 @@ function createWorkflowController(type, labels) {
                 data,
             });
         }),
+
+        updateOwn: asyncHandler(async (req, res) => {
+            const data = await workflowService.updateOwn(type, req.params.id, req.user.employee_id._id, req.body);
+            await auditService.logAction({
+                userId: req.user._id,
+                action: labels.auditUpdate || AUDIT_ACTIONS.LEAVE_REQUEST_UPDATE,
+                target: { type: labels.targetType, id: data._id },
+                metadata: { fields: Object.keys(req.body) },
+                req,
+            });
+            res.json({
+                success: true,
+                message: `${labels.singular} updated successfully`,
+                data,
+            });
+        }),
     };
 }
 

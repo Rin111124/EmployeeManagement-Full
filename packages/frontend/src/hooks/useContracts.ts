@@ -2,8 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 import toast from '../lib/toast';
 
-// Params được whitelist bởi contract.listQuery: page, limit, search, employee_id, from, to
-const LIST_ALLOWED = ['page', 'limit', 'search', 'employee_id', 'from', 'to', 'status'];
+// Params được whitelist bởi contract.listQuery: page, limit, search, employee_id, from, to, status, type
+const LIST_ALLOWED = ['page', 'limit', 'search', 'employee_id', 'from', 'to', 'status', 'type'];
 
 function filterParams(params: Record<string, any>, allowed: string[]) {
     const filtered = Object.fromEntries(
@@ -52,9 +52,40 @@ export function useGenerateContract() {
     return {
         generate: async (id: string) => {
             const res = await api.apiGet(`/contracts/${id}/generate-document`);
-            return res?.data?.markdown;
+            return res?.data?.markdown || res?.markdown;
         }
     };
+}
+
+// Tải xuống file Markdown hợp đồng
+export async function downloadContractMarkdown(id: string): Promise<string> {
+    const res = await api.apiGet(`/contracts/${id}/generate-document`);
+    const data = res?.data || res || {};
+    const markdown = data.markdown;
+    if (!markdown) {
+        throw new Error('Dữ liệu hợp đồng Markdown rỗng hoặc không hợp lệ');
+    }
+
+    const rawFilename = data.filename || `Contract_${id}.md`;
+    const safeFilename = rawFilename.replace(/[\/\\]/g, '_');
+
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = safeFilename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return safeFilename;
+}
+
+// Lấy nội dung HTML hợp đồng để hiển thị an toàn bằng srcDoc trong iframe
+export async function fetchContractHtml(id: string): Promise<string> {
+    const res = await api.apiGet(`/contracts/${id}/generate-html`);
+    if (typeof res === 'string') return res;
+    return res?.data?.html || res?.html || String(res || '');
 }
 
 export function useCreateContract() {
@@ -101,6 +132,22 @@ export function useUpdateContractStatus() {
         },
         onError: (err: any) => {
             toast('Failed to update status: ' + (err?.message || 'Error'));
+        }
+    });
+}
+
+export function useDeleteContract() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (id: string) => {
+            return await api.apiDelete(`/contracts/${id}`);
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['contracts'] });
+            toast('Contract deleted successfully');
+        },
+        onError: (err: any) => {
+            toast('Failed to delete contract: ' + (err?.response?.data?.message || err?.message || 'Error'));
         }
     });
 }

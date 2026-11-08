@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 
 // Params được whitelist bởi historyQuerySchema: page, limit (max 100), employee_id, device_id, from, to
@@ -75,6 +75,41 @@ export const useUpdateAttendance = () => {
         mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
             const res = await api.apiPatch(`/attendance/${id}`, payload);
             return res?.data || res;
+        },
+    });
+};
+
+// Get suspicious / quarantine attendance review queue (Giai đoạn 2 & 4)
+export const useSuspiciousAttendances = (params?: { page?: number; limit?: number }) => {
+    return useQuery({
+        queryKey: ['attendance', 'suspicious', params],
+        queryFn: async () => {
+            try {
+                const query = new URLSearchParams(params as any).toString();
+                const res = await api.apiGet(`/attendance/suspicious${query ? '?' + query : ''}`);
+                const payload = res?.data || res || {};
+                return {
+                    items: Array.isArray(payload.items) ? payload.items : [],
+                    pagination: payload.pagination || null
+                };
+            } catch (error) {
+                console.error('Failed to fetch suspicious attendances:', error);
+                return { items: [], pagination: null };
+            }
+        },
+    });
+};
+
+// Review / Approve / Reject suspicious attendance record
+export const useReviewAttendance = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ id, action, review_note }: { id: string; action: 'approve' | 'reject'; review_note?: string }) => {
+            const res = await api.apiPatch(`/attendance/${id}/review`, { action, review_note });
+            return res?.data || res;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['attendance'] });
         },
     });
 };

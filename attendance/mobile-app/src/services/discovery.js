@@ -83,15 +83,21 @@ const getDiscoveredConfig = (host, port) => {
 };
 
 const probeServerOnHost = async (host, timeoutMs = 700) => {
-  const ports = [5000, 80, 443];
-  const results = await Promise.all(ports.map(async (port) => {
-    const origin = port === 80 ? `http://${host}`
-      : port === 443 ? `https://${host}`
-        : `http://${host}:${port}`;
-    return await probeHost(origin, timeoutMs);
-  }));
-  const foundIndex = results.findIndex(Boolean);
-  return foundIndex < 0 ? null : getDiscoveredConfig(host, ports[foundIndex]);
+  if (!host) return null;
+  // Ưu tiên kiểm tra trực tiếp port 5000 (Backend API), sau đó port 80 (Reverse Proxy Nginx)
+  const ports = [5000, 80];
+  for (const port of ports) {
+    const origin = port === 80 ? `http://${host}` : `http://${host}:${port}`;
+    try {
+      const isLive = await probeHost(origin, timeoutMs);
+      if (isLive) {
+        return getDiscoveredConfig(host, port);
+      }
+    } catch (_err) {
+      // Bỏ qua lỗi kết nối
+    }
+  }
+  return null;
 };
 
 /**
@@ -160,13 +166,22 @@ export const discoverServerHost = async (onProgress) => {
         const batch = subnetCandidates.slice(i, i + batchSize);
         if (onProgress) onProgress(`Đang quét ${batch[0]} -> ${batch[batch.length - 1]}...`);
 
-        const results = await Promise.all(
-          batch.map(async (ip) => {
-            return await probeServerOnHost(ip, 500);
-          })
-        );
+        let results = [];
+        try {
+          results = await Promise.all(
+            batch.map(async (ip) => {
+              try {
+                return await probeServerOnHost(ip, 500);
+              } catch (_err) {
+                return null;
+              }
+            })
+          );
+        } catch (_allErr) {
+          results = [];
+        }
 
-        const found = results.find(Boolean);
+        const found = Array.isArray(results) ? results.find(Boolean) : null;
         if (found) {
           debugLog(`[DISCOVERY] Server found on subnet: ${found.host}`);
           return found;

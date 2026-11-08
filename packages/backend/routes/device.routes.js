@@ -35,7 +35,7 @@ const { requireValidImage } = require('../middlewares/imageUploadValidator.middl
 
 // Yêu cầu x-device-token header hợp lệ
 router.post('/report-log', authenticateDevice, deviceController.reportLog);
-router.post('/extract-features', authenticateDevice, streamUpload.single('file'), requireValidImage('file'), deviceController.extractFaceFeatures);
+router.post('/extract-features', authenticateDevice, streamUpload.fields([{ name: 'file', maxCount: 1 }, { name: 'secondary_file', maxCount: 1 }]), requireValidImage('file'), deviceController.extractFaceFeatures);
 router.post('/stream-frame', authenticateDevice, streamUpload.single('frame'), requireValidImage('frame'), deviceController.streamFrame);
 router.get('/unregistered-employees', authenticateDevice, deviceController.getUnregisteredEmployees);
 
@@ -49,6 +49,7 @@ router.use(authorize(...MANAGEMENT_ROLES));
 
 router.get('/', deviceController.getAllDevices);
 router.get('/:id/latest-frame', validate(deviceIdParamSchema, 'params'), deviceController.getLatestFrame);
+router.post('/:id/simulate-frame', validate(deviceIdParamSchema, 'params'), deviceController.simulateFrame);
 router.patch('/:id/approve', validate(deviceIdParamSchema, 'params'), deviceController.approveDevice);
 router.patch('/:id/reject', validate(deviceIdParamSchema, 'params'), deviceController.rejectDevice);
 router.patch('/:id/revoke', validate(deviceIdParamSchema, 'params'), deviceController.revokeDevice);

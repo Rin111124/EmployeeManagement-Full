@@ -212,3 +212,108 @@ test('recognition rejects spoofed attacks when liveness verification fails', asy
         delete process.env.REQUIRE_LIVENESS;
     }
 });
+
+test('Phase 2: challenge-response flow prevents replay attacks', async () => {
+    const embedding = unitEmbedding(3);
+
+    await LocalEmployee.create({
+        employee_id: 'emp-ch-001',
+        employee_code: 'EMP-CH-001',
+        full_name: 'Challenge Employee',
+        status: 'Active',
+        face_embedding: embedding,
+    });
+
+    // 1. Issue a challenge token
+    const challengeRes = await request(app)
+        .post('/api/attendance/challenge')
+        .send({ device_id: 'CAM-CHALLENGE-01' })
+        .expect(201);
+
+    assert.equal(challengeRes.body.success, true);
+    assert.ok(challengeRes.body.challenge_token);
+    assert.equal(challengeRes.body.expires_in_seconds, 30);
+    const challengeToken = challengeRes.body.challenge_token;
+
+    // 2. First check-in with this challenge succeeds
+    const checkInRes = await request(app)
+        .post('/api/attendance/recognize')
+        .send({
+            embedding,
+            device_id: 'CAM-CHALLENGE-01',
+            challenge_token: challengeToken,
+            liveness_score: 0.95,
+            is_live: true,
+        })
+        .expect(200);
+
+    assert.equal(checkInRes.body.success, true);
+    assert.equal(checkInRes.body.action, 'check-in');
+
+    // 3. Second check-in reusing the same challenge MUST be rejected with 403 INVALID_CHALLENGE
+    const replayRes = await request(app)
+        .post('/api/attendance/recognize')
+        .send({
+            embedding,
+            device_id: 'CAM-CHALLENGE-01',
+            challenge_token: challengeToken,
+            liveness_score: 0.95,
+            is_live: true,
+        })
+        .expect(403);
+
+    assert.equal(replayRes.body.success, false);
+    assert.equal(replayRes.body.code, 'INVALID_CHALLENGE');
+});
+
+test('Phase 2: offline queue policy puts unverified records into pending_review', async () => {
+    const embedding = unitEmbedding(5);
+
+    await LocalEmployee.create({
+        employee_id: 'emp-off-001',
+        employee_code: 'EMP-OFF-001',
+        full_name: 'Offline Employee',
+        status: 'Active',
+        face_embedding: embedding,
+    });
+
+    const capturedTime = new Date(Date.now() - 3600 * 1000).toISOString();
+
+    const offlineRes = await request(app)
+        .post('/api/attendance/recognize')
+        .send({
+            embedding,
+            device_id: 'CAM-OFFLINE-01',
+            is_offline: true,
+            offline_captured_at: capturedTime,
+        })
+        .expect(200);
+
+    assert.equal(offlineRes.body.success, true);
+    assert.equal(offlineRes.body.review_status, 'pending');
+    assert.equal(offlineRes.body.review_reason, 'OFFLINE_SYNC_UNVERIFIED_LIVENESS');
+
+    const savedRecord = await Attendance.findOne({ employee_id: 'emp-off-001' });
+    assert.ok(savedRecord);
+    assert.equal(savedRecord.status, 'pending_review');
+    assert.equal(savedRecord.review_status, 'pending');
+    assert.equal(savedRecord.is_offline, true);
+});
+
+test('Phase 2: rate limiter restricts excessive challenge requests', async () => {
+    let limited = false;
+    for (let i = 0; i < 65; i++) {
+        const res = await request(app)
+            .post('/api/attendance/challenge')
+            .set('x-enable-rate-limit', 'true')
+            .send({ device_id: 'CAM-SPAM-01' });
+
+        if (res.status === 429) {
+            limited = true;
+            assert.equal(res.body.code, 'RATE_LIMIT_EXCEEDED');
+            break;
+        }
+    }
+    assert.equal(limited, true, 'Rate limiter should have triggered 429 status');
+});
+

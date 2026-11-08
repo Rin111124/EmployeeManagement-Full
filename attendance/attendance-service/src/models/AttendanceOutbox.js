@@ -21,6 +21,10 @@ const attendanceOutboxSchema = new mongoose.Schema({
         device_id: { type: String, default: null },
         confidence: { type: Number, default: null },
         method: { type: String, default: 'face' },
+        review_status: { type: String, default: 'none' },
+        review_reason: { type: String, default: null },
+        is_offline: { type: Boolean, default: false },
+        offline_captured_at: { type: Date, default: null },
     },
     status: {
         type: String,
@@ -43,6 +47,24 @@ const attendanceOutboxSchema = new mongoose.Schema({
     },
     last_error: {
         type: String,
+        default: null,
+    },
+    reconciliation_status: {
+        type: String,
+        enum: ['none', 'reconciled', 'unresolvable'],
+        default: 'none',
+        index: true,
+    },
+    reconciliation_reason: {
+        type: String,
+        default: null,
+    },
+    reconciled_at: {
+        type: Date,
+        default: null,
+    },
+    error_details: {
+        type: mongoose.Schema.Types.Mixed,
         default: null,
     },
     processed_at: {

@@ -1,5 +1,6 @@
 module.exports = {
     Employee: require('./employee'),
+    Holiday: require('./holiday'),
     Department: require('./department'),
     EmployeePosition: require('./employeePosition'),
     Shift: require('./shift'),
@@ -22,4 +23,9 @@ module.exports = {
     InboxEvent: require('./inboxEvent.model'),
     PayrollAdjustment: require('./payrollAdjustment'),
     SyncSignatureUse: require('./syncSignatureUse'),
+    AttendanceDispute: require('./attendanceDispute'),
+    Grievance: require('./grievance'),
+    OrganizationUnit: require('./organizationUnit'),
+    Conversation: require('./conversation'),
+    Message: require('./message'),
 };

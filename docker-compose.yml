@@ -49,7 +49,7 @@ services:
     build: ./packages/backend
     mem_limit: 256m
     ports:
-      - "127.0.0.1:5000:5000"
+      - "${BACKEND_PORT_BINDING:-5000}:5000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -73,11 +73,24 @@ services:
       - AI_SERVICE_URL=http://ai-service:8000
       - AI_API_KEY=${AI_API_KEY}
       - REQUIRE_SYNC_SIGNATURE=${REQUIRE_SYNC_SIGNATURE:-true}
-      - CHATBOT_PROVIDER=${CHATBOT_PROVIDER:-gemini}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-pro}
+      - CHATBOT_PROVIDER=${CHATBOT_PROVIDER:-ollama}
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5.2}
+    volumes:
+      - ./packages/backend/routes:/app/routes:ro
+      - ./packages/backend/controllers:/app/controllers:ro
+      - ./packages/backend/middlewares:/app/middlewares:ro
+      - ./packages/backend/models:/app/models:ro
+      - ./packages/backend/services:/app/services:ro
+      - ./packages/backend/utils:/app/utils:ro
+      - ./packages/backend/validators:/app/validators:ro
+      - ./packages/backend/config:/app/config:ro
+      - ./packages/backend/constants:/app/constants:ro
+      - ./packages/backend/jobs:/app/jobs:ro
     secrets:
       - backup_encryption_key
     depends_on:
@@ -109,9 +122,9 @@ services:
 
   ai-service:
     build: ./attendance/ai-service
-    mem_limit: 768m
+    mem_limit: 1024m
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${AI_SERVICE_PORT_BINDING:-8000}:8000"
     environment:
       - OMP_NUM_THREADS=2
       - OPENBLAS_NUM_THREADS=2
@@ -119,10 +132,12 @@ services:
       - AI_API_KEY=${AI_API_KEY}
       - LIVENESS_ENABLED=${LIVENESS_ENABLED:-false}
       - LIVENESS_MODEL_PATH=/models/liveness.onnx
-      - LIVENESS_THRESHOLD=${LIVENESS_THRESHOLD:-0.80}
+      - LIVENESS_THRESHOLD=${LIVENESS_THRESHOLD:-0.70}
+      - AI_ATTESTATION_SECRET=${AI_ATTESTATION_SECRET}
     volumes:
       # Supply a PAD model whose production use is licensed for your deployment.
       - ${LIVENESS_MODEL_FILE:-./deployment/secrets/empty.onnx}:/models/liveness.onnx:ro
+      - ./attendance/ai-service/main.py:/app/main.py:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8000/"]
       interval: 30s
@@ -136,7 +151,7 @@ services:
     build: ./attendance/attendance-service
     mem_limit: 192m
     ports:
-      - "127.0.0.1:5001:5001"
+      - "${ATTENDANCE_SERVICE_PORT_BINDING:-5001}:5001"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -152,7 +167,10 @@ services:
       - APP_ENCRYPTION_KEY_V1=${APP_ENCRYPTION_KEY_V1:-}
       - APP_ENCRYPTION_KEY_V2=${APP_ENCRYPTION_KEY_V2:-}
       - CORS_ORIGIN=${CORS_ORIGIN}
+      - LIVENESS_THRESHOLD=${LIVENESS_THRESHOLD:-0.60}
       - NODE_ENV=${NODE_ENV:-production}
+    volumes:
+      - ./attendance/attendance-service/src:/app/src:ro
     depends_on:
       mongodb:
         condition: service_healthy

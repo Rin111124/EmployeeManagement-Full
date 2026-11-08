@@ -86,8 +86,52 @@ function metricsMiddleware() {
 
 const nativeMetrics = require('../utils/metrics');
 
+/**
+ * Security guard for Prometheus metrics endpoint.
+ * Restricts access to authorized monitoring servers via token or IP allowlist.
+ */
+function metricsAuthGuard(req, res, next) {
+    const isProdOrStaging = ['production', 'staging'].includes(process.env.NODE_ENV);
+    const scrapeToken = process.env.METRICS_SCRAPE_TOKEN;
+    const allowedIps = (process.env.METRICS_ALLOWED_IPS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    // 1. Scrape token verification
+    if (scrapeToken) {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : req.headers['x-metrics-token'];
+        if (token === scrapeToken) {
+            return next();
+        }
+        return res.status(403).json({ success: false, message: 'Invalid or missing metrics scrape token' });
+    }
+
+    // 2. IP allowlist check
+    if (allowedIps.length > 0) {
+        const clientIp = req.ip || req.socket.remoteAddress || '';
+        const isAllowed = allowedIps.some((allowed) => clientIp.includes(allowed) || allowed === '*');
+        if (isAllowed) {
+            return next();
+        }
+        return res.status(403).json({ success: false, message: 'IP address not authorized for metrics' });
+    }
+
+    // 3. Fail-closed in production / staging if unconfigured
+    if (isProdOrStaging) {
+        return res.status(403).json({
+            success: false,
+            message: 'Metrics endpoint is restricted in production. Configure METRICS_SCRAPE_TOKEN or METRICS_ALLOWED_IPS.',
+        });
+    }
+
+    // Permitted in local development
+    next();
+}
+
 // GET /metrics — Prometheus text format
-router.get('/', async (_req, res) => {
+router.get('/', metricsAuthGuard, async (_req, res) => {
     if (register) {
         try {
             res.set('Content-Type', register.contentType);

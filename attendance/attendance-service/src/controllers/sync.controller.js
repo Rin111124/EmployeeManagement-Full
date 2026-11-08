@@ -28,8 +28,11 @@ exports.syncEmployees = async (req, res) => {
             };
 
             const embedding = normalizeEmbedding(emp.face_embedding);
-            if (embedding && embedding.length > 0) {
+            if (embedding && embedding.length > 0 && emp.status !== 'Terminated') {
                 setFields.face_embedding = embedding;
+            } else {
+                // If biometrics were purged or employee was terminated, wipe embedding from local cache
+                setFields.face_embedding = null;
             }
 
             return {

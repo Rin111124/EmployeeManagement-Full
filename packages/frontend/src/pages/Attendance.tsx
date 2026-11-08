@@ -24,14 +24,23 @@ import {
     Plus,
     ChevronLeft,
     ChevronRight,
+    ShieldAlert,
+    Check,
+    AlertTriangle,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { useAttendanceHistory, useMonthlyAttendanceReport, useCreateAttendance, useUpdateAttendance } from '../hooks/useAttendance';
+import {
+    useAttendanceHistory,
+    useMonthlyAttendanceReport,
+    useCreateAttendance,
+    useUpdateAttendance,
+    useSuspiciousAttendances,
+    useReviewAttendance,
+} from '../hooks/useAttendance';
 import api from '../lib/api';
 import CheckoutModal from '../components/CheckoutModal';
 import Pagination from '../components/ui/Pagination';
 import SearchableSelect from '../components/ui/SearchableSelect';
-
 
 import { useTranslation } from 'react-i18next';
 
@@ -43,6 +52,11 @@ export default function Attendance() {
     const [searchQuery, setSearchQuery] = useState('');
     const [page, setPage] = useState(1);
     const limit = 20;
+
+    const [activeTab, setActiveTab] = useState<'all' | 'suspicious'>('all');
+    const { data: suspiciousRes, isLoading: isSuspiciousLoading } = useSuspiciousAttendances({ limit: 50 });
+    const suspiciousItems = (suspiciousRes as any)?.items || [];
+    const { mutate: reviewItem, isPending: isReviewing } = useReviewAttendance();
 
     const { data: attendanceRes, isLoading, error } = useAttendanceHistory({
         page,
@@ -60,6 +74,10 @@ export default function Attendance() {
 
     const handleQuickCheckout = (record: any) => {
         setCheckoutRecord(record);
+    };
+
+    const handleReviewAction = (id: string, action: 'approve' | 'reject') => {
+        reviewItem({ id, action });
     };
 
     // Filter theo search
@@ -182,6 +200,41 @@ export default function Attendance() {
 
             {/* Table */}
             <div className="bg-white rounded-xl border border-outline-variant/30 shadow-sm overflow-hidden flex flex-col min-h-[500px]">
+                {/* Tab Switcher */}
+                <div className="flex items-center gap-2 border-b border-outline-variant/10 px-4 pt-2 bg-surface/10">
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('all')}
+                        className={cn(
+                            'px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5',
+                            activeTab === 'all'
+                                ? 'border-secondary text-secondary'
+                                : 'border-transparent text-outline hover:text-primary-container'
+                        )}
+                    >
+                        <History size={14} />
+                        {t('attendance:all_records', 'Tất cả bản ghi')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('suspicious')}
+                        className={cn(
+                            'px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 relative',
+                            activeTab === 'suspicious'
+                                ? 'border-amber-600 text-amber-600'
+                                : 'border-transparent text-outline hover:text-amber-600'
+                        )}
+                    >
+                        <ShieldAlert size={14} />
+                        {t('attendance:suspicious_queue', 'Hàng chờ rà soát thí điểm')}
+                        {suspiciousItems.length > 0 && (
+                            <span className="ml-1 px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[9px] font-black">
+                                {suspiciousItems.length}
+                            </span>
+                        )}
+                    </button>
+                </div>
+
                 {/* Toolbar */}
                 <div className="p-4 border-b border-outline-variant/10 flex flex-wrap items-center justify-between gap-4 bg-surface/20">
                     <div className="flex items-center gap-3 flex-1 min-w-[300px]">
@@ -213,7 +266,119 @@ export default function Attendance() {
 
                 {/* Data Table */}
                 <div className="flex-1 overflow-x-auto">
-                    {isLoading ? (
+                    {activeTab === 'suspicious' ? (
+                        isSuspiciousLoading ? (
+                            <div className="flex items-center justify-center h-96">
+                                <Loader2 className="animate-spin text-secondary" size={32} />
+                            </div>
+                        ) : suspiciousItems.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center h-96 gap-2 text-outline">
+                                <CheckCircle2 size={36} className="text-emerald-500" />
+                                <p className="font-bold text-sm">Không có bản ghi nghi vấn cần rà soát</p>
+                                <p className="text-xs text-outline/70">Toàn bộ dữ liệu sinh trắc học và chấm công ngoại tuyến đều đạt chuẩn.</p>
+                            </div>
+                        ) : (
+                            <table className="w-full text-left">
+                                <thead>
+                                    <tr className="bg-amber-50/60 border-b border-amber-200/50">
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[200px]">{t('common:employees')}</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[120px]">{t('attendance:date')}</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[100px]">{t('attendance:clock_in')}</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[110px]">Kiosk Device</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[220px]">Lý do cách ly</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest text-center min-w-[100px]">Trạng thái</th>
+                                        <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest text-center min-w-[140px]">Hành động</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-outline-variant/10 text-xs font-semibold text-primary-container">
+                                    {suspiciousItems.map((record: any) => {
+                                        const checkInTime = record.check_in
+                                            ? new Date(record.check_in).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' })
+                                            : '--:--';
+                                        const date = record.work_date
+                                            ? new Date(record.work_date).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric', year: 'numeric' })
+                                            : record.check_in
+                                            ? new Date(record.check_in).toLocaleDateString(dateLocale)
+                                            : '—';
+                                        const reason = record.review_reason || 'SUSPICIOUS_BIOMETRICS';
+                                        const isOffline = Boolean(record.is_offline);
+
+                                        return (
+                                            <tr key={record._id} className="hover:bg-amber-50/30 transition-colors">
+                                                <td className="px-6 py-4">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center text-[10px] font-black shrink-0 border border-amber-300">
+                                                            {record.employee_id?.full_name?.[0] || 'U'}
+                                                        </div>
+                                                        <div>
+                                                            <div className="font-extrabold text-primary-container">
+                                                                {record.employee_id?.full_name || 'Chưa định danh'}
+                                                            </div>
+                                                            <div className="text-[10px] text-outline font-mono mt-0.5">
+                                                                {record.employee_id?.employee_code || record.employee_code || '—'}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td className="px-6 py-4 text-outline font-medium">{date}</td>
+                                                <td className="px-6 py-4 font-mono font-bold">{checkInTime}</td>
+                                                <td className="px-6 py-4 font-mono text-xs text-outline">{record.device_id || 'CAM-042'}</td>
+                                                <td className="px-6 py-4">
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
+                                                        <AlertTriangle size={10} />
+                                                        {reason}
+                                                    </span>
+                                                    {isOffline && (
+                                                        <span className="ml-1 px-2 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                                            Offline Sync
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="px-6 py-4 text-center">
+                                                    <span className={cn(
+                                                        'px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border',
+                                                        record.review_status === 'pending'
+                                                            ? 'bg-amber-50 text-amber-700 border-amber-300'
+                                                            : record.review_status === 'approved'
+                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                                                            : 'bg-rose-50 text-rose-700 border-rose-300'
+                                                    )}>
+                                                        {record.review_status || 'pending'}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-4 text-center">
+                                                    {record.review_status === 'pending' ? (
+                                                        <div className="flex items-center justify-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isReviewing}
+                                                                onClick={() => handleReviewAction(record._id, 'approve')}
+                                                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-sm transition-all"
+                                                            >
+                                                                <Check size={12} />
+                                                                Duyệt
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={isReviewing}
+                                                                onClick={() => handleReviewAction(record._id, 'reject')}
+                                                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-sm transition-all"
+                                                            >
+                                                                <X size={12} />
+                                                                Từ chối
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-[11px] text-outline italic">Đã xử lý</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )
+                    ) : isLoading ? (
                         <div className="flex items-center justify-center h-96">
                             <Loader2 className="animate-spin text-secondary" size={32} />
                         </div>
@@ -297,8 +462,13 @@ export default function Attendance() {
                                                     {status === 'CheckedOut' && <CheckCircle2 size={10} />}
                                                     {status === 'CheckedIn' && <Clock size={10} />}
                                                     {status === 'MissingCheckout' && <XCircle size={10} />}
-                                                    {status === 'CheckedOut' ? t('common:inactive') : status === 'CheckedIn' ? t('attendance:present') : t('attendance:missing')}
+                                                    {status === 'CheckedOut' ? t('attendance:checked_out') : status === 'CheckedIn' ? t('attendance:present') : t('attendance:missing')}
                                                 </span>
+                                                {record.review_status === 'pending' && (
+                                                    <span className="ml-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
+                                                        Cần duyệt
+                                                    </span>
+                                                )}
                                                 {status === 'CheckedIn' && (
                                                     <button 
                                                         onClick={() => handleQuickCheckout(record)}

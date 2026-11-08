@@ -49,7 +49,8 @@ export const initSocket = async (url) => {
     reconnectionAttempts: Infinity,
     reconnectionDelay: 2000,
     reconnectionDelayMax: 10000,
-    auth: token ? { token } : {},
+    auth: token ? { deviceToken: token } : {},
+    extraHeaders: token ? { 'x-device-token': token } : {},
   });
 
   socket.on('connect', () => {
@@ -61,6 +62,10 @@ export const initSocket = async (url) => {
   });
 
   socket.on('connect_error', (error) => {
+    // If authentication required and device has no token yet, suppress spam log until approved
+    if (error?.message === 'Authentication required' && !token) {
+      return;
+    }
     // Throttle log: chỉ log 1 lần mỗi 10 giây để tránh spam
     const now = Date.now();
     if (now - _lastConnectErrorLog > 10000) {

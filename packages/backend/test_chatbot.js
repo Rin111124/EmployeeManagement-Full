@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 
 async function test() {
     await connectDB();
-    console.log('Testing with model:', env.geminiModel);
+    console.log('Testing with provider:', env.chatbotProvider, 'model:', env.ollamaModel);
     try {
         const question = 'Hợp đồng sắp hết hạn';
         const result = await chatbotService.answerQuestion(question);

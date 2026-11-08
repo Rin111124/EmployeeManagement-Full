@@ -14,6 +14,15 @@ function errorHandler(err, req, res, next) {
         error = new AppError('Payload too large. The uploaded file exceeds the server limit.', 413);
     }
 
+    // Handle Multer upload errors cleanly
+    if (err && err.name === 'MulterError') {
+        const multerMessages = {
+            LIMIT_FILE_SIZE: 'Dung lượng tệp vượt quá giới hạn cho phép',
+            LIMIT_UNEXPECTED_FILE: `Trường tệp tải lên không hợp lệ (${err.field || err.message})`,
+        };
+        error = new AppError(multerMessages[err.code] || `Lỗi tải tệp: ${err.message}`, 400);
+    }
+
     if (err instanceof mongoose.Error.CastError) {
         error = new AppError('Invalid resource id', 400);
     }

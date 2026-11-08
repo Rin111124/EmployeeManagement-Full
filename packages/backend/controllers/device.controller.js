@@ -20,25 +20,50 @@ const { syncEmployeeDirectory } = require('../services/attendanceDirectorySync.s
 const { hasPadEvidence, createAiAttestation } = require('../utils/aiAttestation');
 
 exports.extractFaceFeatures = asyncHandler(async (req, res, next) => {
-  if (!req.file) return next(new AppError('Image file is required', 400));
+  const primaryFile = req.file || (req.files && req.files['file'] && req.files['file'][0]);
+  if (!primaryFile || !primaryFile.buffer) return next(new AppError('Image file is required', 400));
   if (!env.aiServiceUrl) return next(new AppError('AI service URL is not configured', 503));
   if (env.nodeEnv === 'production' && !env.aiApiKey) {
     return next(new AppError('AI service API key is required in production', 503));
   }
 
+  const secondaryFile = req.files && req.files['secondary_file'] && req.files['secondary_file'][0];
   const boundary = `----employee-management-${crypto.randomBytes(16).toString('hex')}`;
-  const body = Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="face.jpg"\r\nContent-Type: ${req.file.mimetype || 'application/octet-stream'}\r\n\r\n`),
-    req.file.buffer,
-    Buffer.from(`\r\n--${boundary}--\r\n`),
-  ]);
+  const parts = [
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="face.jpg"\r\nContent-Type: ${primaryFile.mimetype || 'application/octet-stream'}\r\n\r\n`),
+    primaryFile.buffer,
+    Buffer.from('\r\n'),
+  ];
+  if (secondaryFile && secondaryFile.buffer) {
+    parts.push(
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="secondary_file"; filename="face_2.jpg"\r\nContent-Type: ${secondaryFile.mimetype || 'application/octet-stream'}\r\n\r\n`),
+      secondaryFile.buffer,
+      Buffer.from('\r\n'),
+    );
+  }
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
+  const body = Buffer.concat(parts);
+
+  const targetDeviceId = req.headers['x-device-id'] ||
+    req.headers['x-terminal-id'] ||
+    req.device?.device_name ||
+    req.device?.device_id ||
+    String(req.device?._id || '');
+  const challengeToken = req.headers['x-challenge-token'] || req.body?.challenge_token || null;
+  const actionRequired = req.headers['x-action-required'] || req.body?.action_required || null;
 
   try {
     const headers = {
       'Content-Type': `multipart/form-data; boundary=${boundary}`,
       'Content-Length': body.length,
-      'x-device-id': String(req.device?._id || ''),
+      'x-device-id': targetDeviceId,
     };
+    if (challengeToken) {
+      headers['x-challenge-token'] = String(challengeToken);
+    }
+    if (actionRequired && actionRequired !== 'none') {
+      headers['x-action-required'] = String(actionRequired);
+    }
     if (env.aiApiKey) {
       headers['x-api-key'] = env.aiApiKey;
     }
@@ -57,8 +82,8 @@ exports.extractFaceFeatures = asyncHandler(async (req, res, next) => {
     if (isProduction && !hasPadEvidence(result)) {
       return next(new AppError('AI service did not return verified PAD evidence', 503));
     }
-    if (env.aiAttestationSecret && hasPadEvidence(result)) {
-      result.ai_attestation = createAiAttestation(result, env.aiAttestationSecret);
+    if (env.aiAttestationSecret && hasPadEvidence(result) && !result.ai_attestation) {
+      result.ai_attestation = createAiAttestation(result, env.aiAttestationSecret, Date.now(), crypto.randomUUID(), targetDeviceId, challengeToken, actionRequired);
     }
     return res.status(200).json(result);
   } catch (error) {
@@ -503,6 +528,7 @@ exports.getUnregisteredEmployees = asyncHandler(async (req, res, next) => {
   }
 
   const employees = await Employee.find({
+    status: 'Active',
     $or: [
       { face_data: { $exists: false } },
       { face_data: { $size: 0 } },
@@ -545,7 +571,14 @@ exports.streamFrame = asyncHandler(async (req, res, next) => {
 });
 
 exports.getLatestFrame = asyncHandler(async (req, res, next) => {
-  const frame = socketManager.getLatestKioskFrame(req.params.id);
+  let frame = socketManager.getLatestKioskFrame(req.params.id);
+  if (!frame && mongoose.isValidObjectId(req.params.id)) {
+    const device = await Device.findById(req.params.id);
+    if (device && device.device_id) {
+      frame = socketManager.getLatestKioskFrame(device.device_id);
+    }
+  }
+
   if (!frame) {
     return res.status(200).json({
       status: 'success',
@@ -556,6 +589,75 @@ exports.getLatestFrame = asyncHandler(async (req, res, next) => {
   res.status(200).json({
     status: 'success',
     data: frame,
+  });
+});
+
+exports.simulateFrame = asyncHandler(async (req, res, next) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { device_id: req.params.id }] }
+    : { device_id: req.params.id };
+
+  const device = await Device.findOne(query);
+  if (!device) return next(new AppError('Device not found', 404));
+
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString('vi-VN');
+  const dateStr = now.toLocaleDateString('vi-VN');
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+    <defs>
+      <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#090d16" />
+        <stop offset="50%" stop-color="#1e293b" />
+        <stop offset="100%" stop-color="#020617" />
+      </linearGradient>
+      <radialGradient id="radar" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.3"/>
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="640" height="360" fill="url(#bg)"/>
+    <!-- Grid -->
+    <path d="M0,180 L640,180 M320,0 L320,360" stroke="#334155" stroke-width="0.5" stroke-dasharray="4,4"/>
+    <!-- Center Target Area -->
+    <circle cx="320" cy="180" r="85" fill="url(#radar)" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="6,4"/>
+    <circle cx="320" cy="180" r="45" fill="none" stroke="#38bdf8" stroke-width="1.2"/>
+    <!-- Corner brackets -->
+    <path d="M210,85 L190,85 L190,105 M430,85 L450,85 L450,105 M210,275 L190,275 L190,255 M430,275 L450,275 L450,255" fill="none" stroke="#22d3ee" stroke-width="3"/>
+    <!-- Live indicator badge -->
+    <rect x="20" y="20" width="135" height="28" rx="14" fill="#ef4444" fill-opacity="0.2" stroke="#ef4444" stroke-width="1"/>
+    <circle cx="35" cy="34" r="5" fill="#ef4444"/>
+    <text x="48" y="38" fill="#ffffff" font-family="monospace" font-size="11" font-weight="bold">KIOSK LIVE</text>
+    <text x="25" y="72" fill="#e2e8f0" font-family="sans-serif" font-size="13" font-weight="bold">TRẠM: ${device.device_name}</text>
+    <text x="25" y="92" fill="#94a3b8" font-family="sans-serif" font-size="11">Vị trí: ${device.location || 'Khu vực kiểm soát'}</text>
+    <text x="25" y="112" fill="#64748b" font-family="monospace" font-size="10">IP: ${device.ip_address} | Port: ${device.port || 8080}</text>
+    <!-- Face detect hint -->
+    <text x="320" y="295" fill="#38bdf8" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle">HỆ THỐNG ĐIỂM DANH SINH TRẮC HỌC ACTIVE</text>
+    <text x="320" y="315" fill="#64748b" font-family="monospace" font-size="10" text-anchor="middle">ENGINE: ARCFACE 512D • RESILIENT BUFFER: OK</text>
+    <!-- Timestamp bottom right -->
+    <rect x="440" y="315" width="180" height="30" rx="8" fill="#020617" opacity="0.85" stroke="#334155" stroke-width="1"/>
+    <text x="455" y="335" fill="#4ade80" font-family="monospace" font-size="12" font-weight="bold">${timeStr} - ${dateStr}</text>
+  </svg>`;
+
+  const image = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+
+  const frameData = {
+    device_id: device._id.toString(),
+    device_name: device.device_name,
+    terminal_id: device.device_id || null,
+    location: device.location,
+    ip_address: device.ip_address,
+    image,
+    captured_at: now.toISOString(),
+    received_at: now.toISOString(),
+  };
+
+  socketManager.publishKioskFrame(frameData);
+
+  res.status(200).json({
+    status: 'success',
+    message: 'Frame simulated and broadcasted successfully',
+    data: frameData,
   });
 });
 

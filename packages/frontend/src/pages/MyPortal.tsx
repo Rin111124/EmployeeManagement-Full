@@ -16,7 +16,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useEmployee } from '../features/employees/hooks/useEmployees';
 import { useAttendanceHistory } from '../hooks/useAttendance';
 import { usePayrollList } from '../hooks/usePayroll';
-import { useEmployeeContracts } from '../hooks/useContracts';
+import { useEmployeeContracts, useGenerateHtmlContract } from '../hooks/useContracts';
 import { useEmployeeAssets } from '../hooks/useAssets';
 import { useLeaveRequests, useOvertimeRequests } from '../hooks/useRequests';
 import { useShiftAssignments } from '../hooks/useShifts';
@@ -120,6 +120,7 @@ export default function MyPortal() {
 
     const { data: contractsRes } = useEmployeeContracts(employeeId);
     const contracts: any[] = Array.isArray(contractsRes) ? contractsRes : ((contractsRes as any)?.items || []);
+    const { generateUrl } = useGenerateHtmlContract();
 
     const { data: assetsRes } = useEmployeeAssets(employeeId);
     const assets: any[] = Array.isArray(assetsRes) ? assetsRes : ((assetsRes as any)?.items || []);
@@ -241,6 +242,13 @@ export default function MyPortal() {
                             <Info label="Bat dau" value={formatDate(activeContract.start_date)} />
                             <Info label="Ket thuc" value={formatDate(activeContract.end_date)} />
                             <Info label="Luong co ban" value={activeContract.base_salary?.toLocaleString('vi-VN')} />
+                            <button
+                                type="button"
+                                onClick={() => window.open(generateUrl(activeContract._id), '_blank')}
+                                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-outline-variant/30 bg-surface/50 py-1.5 text-[11px] font-bold text-primary-container hover:bg-surface transition-colors"
+                            >
+                                <FileText size={13} /> Xem văn bản hợp đồng
+                            </button>
                         </div>
                     ) : (
                         <EmptyText text="Chua co hop dong duoc ghi nhan." />

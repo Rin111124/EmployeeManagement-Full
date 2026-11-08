@@ -135,8 +135,74 @@ const getJobStatus = asyncHandler(async (req, res) => {
     });
 });
 
+/**
+ * GET /api/v1/payroll/batch-summary?month=...&year=...
+ * Lấy thống kê số nhân viên đã có bảng lương vs chưa có bảng lương trong kỳ để kiểm tra chống trùng lặp.
+ */
+const getBatchSummary = asyncHandler(async (req, res) => {
+    const { month, year } = req.query;
+    const summary = await payrollService.getBatchPayrollSummary(Number(month), Number(year));
+    res.status(200).json({
+        success: true,
+        data: summary,
+    });
+});
+
+/**
+ * POST /api/v1/payroll/generate-all
+ * Tính lương cho toàn bộ nhân viên trong công ty.
+ * Tự động lọc ra những ai đã có bảng lương nếu skipExisting = true để không tính trùng lặp.
+ */
+const generateAllPayroll = asyncHandler(async (req, res) => {
+    const result = await payrollService.generateAllPayroll(req.body, req.user._id);
+    await auditService.logAction({
+        userId: req.user._id,
+        action: AUDIT_ACTIONS.PAYROLL_GENERATE,
+        target: { type: 'PayrollBatch', id: null },
+        metadata: {
+            batch_period: `${req.body.year}-${req.body.month}`,
+            month: req.body.month,
+            year: req.body.year,
+            mode: result.mode,
+            skipExisting: req.body.skipExisting,
+            totalActiveEmployees: result.totalActiveEmployees,
+            alreadyProcessedCount: result.alreadyProcessedCount,
+            eligibleCount: result.eligibleCount,
+            processedCount: result.processedCount,
+            succeededCount: result.succeededCount,
+            failedCount: result.failedCount,
+            skippedCount: result.skippedCount,
+            ineligibleCount: result.ineligibleCount,
+            totals: result.totals,
+        },
+        req,
+    });
+    res.status(200).json({
+        success: true,
+        message: `Đã xử lý tính lương: ${result.succeededCount} thành công (${result.mode}), ${result.skippedCount} bỏ qua (đã có), ${result.ineligibleCount} thiếu hợp đồng, ${result.failedCount} lỗi.`,
+        data: result,
+    });
+});
+
+/**
+ * POST /api/v1/payroll/:id/finalize
+ * Chốt (Finalize) một bảng lương từ trạng thái Draft → Finalized.
+ * Sau khi Finalized, bảng lương không thể tái tính (chỉ điều chỉnh qua PayrollAdjustment).
+ */
+const finalizePayroll = asyncHandler(async (req, res) => {
+    const payroll = await payrollService.finalizePayroll(req.params.id, req.user._id, req);
+    res.status(200).json({
+        success: true,
+        message: 'Payroll finalized successfully',
+        data: payroll,
+    });
+});
+
 module.exports = {
     generatePayroll,
     generateBulkPayroll,
     getJobStatus,
+    getBatchSummary,
+    generateAllPayroll,
+    finalizePayroll,
 };

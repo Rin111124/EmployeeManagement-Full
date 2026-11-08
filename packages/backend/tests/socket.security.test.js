@@ -256,3 +256,54 @@ test('Frame Memory TTL: Expired frames return null', async () => {
     assert.ok(retrieved, 'Fresh frame should be retrieved');
     assert.equal(retrieved.device_name, 'TTL-Test-Device');
 });
+
+test('Socket Authorization: Non-member employee is rejected from conversation:join', async () => {
+    const { Conversation } = require('../models');
+
+    // Create a mock conversation with adminUser and another third-party user (not employeeUser)
+    const otherMemberId = new mongoose.Types.ObjectId();
+    const conv = await Conversation.create({
+        type: 'direct',
+        created_by: adminUser.employee_id,
+        members: [
+            { employee_id: adminUser.employee_id, role: 'admin' },
+            { employee_id: otherMemberId, role: 'member' },
+        ],
+        last_activity_at: new Date(),
+    });
+
+    const mockSocket = {
+        handshake: { auth: { token: validEmployeeToken }, headers: {} },
+        data: {},
+        joinedRooms: new Set(),
+        emittedEvents: [],
+        join(room) { this.joinedRooms.add(room); },
+        leave(room) { this.joinedRooms.delete(room); },
+        emit(event, payload) { this.emittedEvents.push({ event, payload }); },
+    };
+
+    await authenticateSocket(mockSocket, () => {});
+    assert.equal(mockSocket.data.authType, 'user');
+
+    const user = mockSocket.data.user;
+    const employeeId = user?.employee_id?._id || user?.employee_id;
+    const conversation = await Conversation.findById(conv._id).select('members').lean();
+    const isMember = conversation.members?.some(
+        (m) => String(m.employee_id?._id || m.employee_id) === String(employeeId)
+    );
+
+    if (!isMember) {
+        mockSocket.emit('conversation:error', {
+            conversationId: conv._id.toString(),
+            code: 'FORBIDDEN',
+            message: 'Bạn không có quyền tham gia cuộc trò chuyện này',
+        });
+    } else {
+        mockSocket.join(`conversation:${conv._id}`);
+    }
+
+    assert.equal(mockSocket.joinedRooms.size, 0, 'Non-member should NOT be added to room');
+    const err = mockSocket.emittedEvents.find((e) => e.event === 'conversation:error');
+    assert.ok(err, 'Expected conversation:error event');
+    assert.equal(err.payload.code, 'FORBIDDEN');
+});

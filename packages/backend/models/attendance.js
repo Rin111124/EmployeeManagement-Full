@@ -39,7 +39,9 @@ const attendanceSchema = new Schema(
             default: 0,
             min: 0,
         },
-        ot_hours: {
+        // Giờ OT tính toán tự động từ ca làm việc.
+        // KHÔNG được dùng trong tính lương - chỉ dùng Overtime records đã approved.
+        calculated_ot_hours: {
             type: Number,
             default: 0,
             min: 0,
@@ -55,6 +57,26 @@ const attendanceSchema = new Schema(
             enum: ['CheckedIn', 'CheckedOut', 'MissingCheckout'],
             default: 'CheckedIn',
             trim: true,
+        },
+        review_status: {
+            type: String,
+            enum: ['verified', 'pending_review', 'approved', 'rejected'],
+            default: 'verified',
+            index: true,
+        },
+        review_reason: {
+            type: String,
+            trim: true,
+            default: null,
+        },
+        is_offline: {
+            type: Boolean,
+            default: false,
+            index: true,
+        },
+        offline_captured_at: {
+            type: Date,
+            default: null,
         },
         method: {
             type: String,

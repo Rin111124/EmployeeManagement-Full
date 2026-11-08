@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import * as Network from 'expo-network';
-import * as Crypto from 'expo-crypto';
+import * as Crypto from '../utils/safeCrypto';
 
 /**
  * MOCK STORAGE FALLBACK
@@ -29,7 +29,15 @@ const canUseSecureStore = async () => {
 const safeStorage = {
   getItem: async (key) => {
     if (SECURE_STORAGE_KEYS.has(key)) {
-      if (!await canUseSecureStore()) {
+      const secureAvailable = await canUseSecureStore();
+      if (!secureAvailable) {
+        if (isDev) {
+          try {
+            const devVal = await AsyncStorage.getItem(key);
+            if (devVal) return devVal;
+          } catch (_e) { }
+          return memoryStorage[key] || null;
+        }
         throw new Error('SecureStore is unavailable. Device credentials cannot be read securely.');
       }
       try {
@@ -64,7 +72,15 @@ const safeStorage = {
   setItem: async (key, value) => {
     debugLog(`[STORAGE] Saving ${key}...`);
     if (SECURE_STORAGE_KEYS.has(key)) {
-      if (!await canUseSecureStore()) {
+      const secureAvailable = await canUseSecureStore();
+      if (!secureAvailable) {
+        if (isDev) {
+          try {
+            await AsyncStorage.setItem(key, value);
+          } catch (_e) { }
+          memoryStorage[key] = value;
+          return;
+        }
         throw new Error('SecureStore is unavailable. Device credentials were not saved.');
       }
       try {
@@ -135,12 +151,12 @@ const resolveDeviceIpAddress = async (preferredIp) => {
 
   try {
     const networkIp = await Network.getIpAddressAsync();
-    if (isUsableIpAddress(networkIp)) return networkIp;
+    if (isUsableIpAddress(networkIp) && networkIp !== '127.0.0.1') return networkIp;
   } catch (_error) {
-    // Report a single actionable error below if the platform cannot provide an IP.
+    // Network info unavailable on some platforms/emulators, fallback to localhost
   }
 
-  throw new Error('Khong lay duoc IP hop le cua thiet bi. Hay ket noi kiosk vao Wi-Fi/LAN roi thu lai.');
+  return '127.0.0.1';
 };
 
 let deviceCredentialsPromise = null;
@@ -240,7 +256,7 @@ const wrapNetworkError = (error, serviceLabel, baseUrl) => {
     if (error.response.data && error.response.data.message) {
       error.message = error.response.data.message;
       if (error.response.data.confidence !== undefined) {
-          error.message += ` (Độ tương đồng: ${(error.response.data.confidence * 100).toFixed(1)}%)`;
+        error.message += ` (Độ tương đồng: ${(error.response.data.confidence * 100).toFixed(1)}%)`;
       }
     }
     throw error;
@@ -280,7 +296,7 @@ export const getAiServiceUrl = () => AI_SERVICE_URL;
 adminApi.interceptors.request.use(async (config) => {
   const publicEndpoints = ['/devices/request-access', '/devices/enroll/challenge', '/devices/claim-token'];
   const isPublicDeviceEndpoint = publicEndpoints.some(ep => config.url?.startsWith(ep)) || config.url?.includes('/devices/status/');
-  
+
   const token = isPublicDeviceEndpoint ? null : await safeStorage.getItem('device_token');
   if (token) {
     config.headers['x-device-token'] = token;
@@ -324,7 +340,19 @@ export const deviceApi = {
       bootstrap_hash: credentials.bootstrapHash,
       ip_address: await resolveDeviceIpAddress(deviceInfo?.ip_address),
     };
-    const response = await adminApi.post('/devices/request-access', verifiedDeviceInfo);
+    let response;
+    try {
+      response = await adminApi.post('/devices/request-access', verifiedDeviceInfo);
+    } catch (err) {
+      if (err?.response?.status === 409) {
+        debugWarn('[API] Access request returned 409. Checking existing status for device:', credentials.deviceId);
+        const polled = await deviceApi.pollStatus(credentials.deviceId);
+        if (polled) {
+          return { status: 'success', device: polled };
+        }
+      }
+      throw err;
+    }
 
     // Luu device_id de poll status hoac claim token sau nay
     const deviceId = response.data?.device?.id;
@@ -355,7 +383,7 @@ export const deviceApi = {
         const challenge = challengeResponse.data?.challenge;
         if (!challenge) throw new Error('Admin API did not return a device challenge.');
 
-        const proof = await hmacSha256Hex(credentials.bootstrapSecret, challenge);
+        const proof = await hmacSha256Hex(credentials.bootstrapHash, challenge);
         claimResponse = await adminApi.post('/devices/claim-token', {
           device_id: credentials.deviceId,
           challenge,
@@ -514,7 +542,30 @@ export const deviceApi = {
   }
 };
 
-const isDeviceAuthRejected = (error) => [401, 403].includes(error?.response?.status);
+const isDeviceAuthRejected = (error) => {
+  const status = error?.response?.status;
+  const data = error?.response?.data;
+  const code = data?.code;
+
+  // Domain-specific business logic errors that return 403/404/400 are NOT token authentication rejections
+  if (code === 'LIVENESS_FAILED' || code === 'NO_ENROLLED_FACE' || code === 'FACE_NOT_MATCHED' || code === 'NO_VALID_ENROLLED_FACE') {
+    return false;
+  }
+
+  // 401 Unauthorized indicates invalid/expired device token
+  if (status === 401) return true;
+
+  // 403 Forbidden: only consider as device auth rejection if it is NOT a domain error
+  if (status === 403) {
+    const msg = String(data?.message || data?.detail || '').toLowerCase();
+    if (msg.includes('liveness') || msg.includes('spoof') || msg.includes('khuon mat')) {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+};
 
 const retryWithFreshDeviceToken = async (operation, config) => {
   await deviceApi.ensureAccess(config);
@@ -532,7 +583,7 @@ const retryWithFreshDeviceToken = async (operation, config) => {
 };
 
 export const aiApi = {
-  extractFeatures: async (imageUri, config) => {
+  extractFeatures: async (imageUri, config, secondaryImageUri = null, challengeToken = null, actionRequired = null) => {
     // Ensure the device is registered and has a valid token before calling
     // the authenticated /devices/extract-features endpoint.
     await deviceApi.ensureAccess(config);
@@ -544,11 +595,30 @@ export const aiApi = {
       type: 'image/jpeg'
     });
 
+    if (secondaryImageUri) {
+      formData.append('secondary_file', {
+        uri: secondaryImageUri,
+        name: 'face_frame2.jpg',
+        type: 'image/jpeg'
+      });
+    }
+
+    const headers = {
+      'Content-Type': 'multipart/form-data',
+      'x-device-id': config?.terminalId || 'CAM-042',
+    };
+    if (challengeToken) {
+      headers['x-challenge-token'] = challengeToken;
+    }
+    if (actionRequired && actionRequired !== 'none') {
+      headers['x-action-required'] = actionRequired;
+    }
+
     try {
       // Route through the authenticated admin API so the AI service key stays
       // server-side and the AI container remains private on the Docker network.
       const response = await adminApi.post('/devices/extract-features', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers
       });
 
       return response.data;
@@ -560,7 +630,7 @@ export const aiApi = {
         await deviceApi.ensureAccess(config);
         try {
           const retry = await adminApi.post('/devices/extract-features', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
+            headers
           });
           return retry.data;
         } catch (retryError) {
@@ -573,6 +643,19 @@ export const aiApi = {
 };
 
 export const attendanceApi = {
+  getChallenge: async (deviceId) => {
+    try {
+      const response = await retryWithFreshDeviceToken(() =>
+        attendanceClient.post('/attendance/challenge', {
+          device_id: deviceId
+        })
+      );
+      return response.data;
+    } catch (error) {
+      debugWarn('[ATTENDANCE] getChallenge notice:', error.response?.data || error.message);
+      return null;
+    }
+  },
   recognizeAndCheck: async (embedding, deviceId, livenessPayload = {}) => {
     if (!Array.isArray(embedding) || embedding.length === 0) {
       throw new Error('Embedding khong hop le');

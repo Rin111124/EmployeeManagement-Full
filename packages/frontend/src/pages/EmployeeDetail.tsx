@@ -9,7 +9,7 @@ import {
 import { cn } from '../lib/utils';
 import api from '../lib/api';
 import { useAttendanceHistory, useUpdateAttendance } from '../hooks/useAttendance';
-import { useEmployeeContracts } from '../hooks/useContracts';
+import { useEmployeeContracts, useGenerateHtmlContract } from '../hooks/useContracts';
 import { useEmployeeAssets } from '../hooks/useAssets';
 import { usePayrollList } from '../hooks/usePayroll';
 import { useOvertimeRequests } from '../hooks/useRequests';
@@ -71,6 +71,7 @@ function TabError({ message }: { message: string }) {
 // ─── Contracts Tab ────────────────────────────────────────────────────────────
 function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, dateLocale: string }) {
     const { data: contracts = [], isLoading, isError } = useEmployeeContracts(employeeId);
+    const { generateUrl } = useGenerateHtmlContract();
 
     if (isLoading) return <TabLoader />;
     if (isError) return <TabError message={t('employees:error_load_detail')} />;
@@ -82,23 +83,37 @@ function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: an
                 <div key={c._id} className="rounded-xl border border-outline-variant/20 overflow-hidden hover:border-secondary/30 transition-colors">
                     {/* Header */}
                     <div className="flex items-center justify-between px-5 py-3 bg-surface/40 border-b border-outline-variant/10">
-                        <span className="px-2.5 py-1 bg-primary-container/10 text-primary-container rounded-full text-[10px] font-black uppercase tracking-wider">
-                            {c.type || 'Contract'}
-                        </span>
-                        <span className={cn(
-                            'text-[10px] font-bold px-2.5 py-1 rounded-full',
-                            c.end_date
-                                ? new Date(c.end_date) < new Date()
-                                    ? 'bg-rose-50 text-rose-600'
-                                    : 'bg-emerald-50 text-emerald-600'
-                                : 'bg-violet-50 text-violet-600',
-                        )}>
-                            {c.end_date
-                                ? new Date(c.end_date) < new Date()
-                                    ? `${t('employees:expired')} ${fmtDate(c.end_date, dateLocale)}`
-                                    : `${t('employees:expires')} ${fmtDate(c.end_date, dateLocale)}`
-                                : t('employees:open_ended')}
-                        </span>
+                        <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-1 bg-primary-container/10 text-primary-container rounded-full text-[10px] font-black uppercase tracking-wider">
+                                {c.type || 'Contract'}
+                            </span>
+                            <span className="text-[10px] text-outline font-bold">
+                                {c.status}
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <button
+                                onClick={() => window.open(generateUrl(c._id), '_blank')}
+                                title="Xem văn bản / In hợp đồng"
+                                className="flex items-center gap-1.5 px-3 py-1 bg-white border border-outline-variant/30 text-primary-container rounded-lg text-[10px] font-extrabold hover:bg-surface shadow-sm transition-all"
+                            >
+                                <FileText size={12} /> Xem văn bản
+                            </button>
+                            <span className={cn(
+                                'text-[10px] font-bold px-2.5 py-1 rounded-full',
+                                c.end_date
+                                    ? new Date(c.end_date) < new Date()
+                                        ? 'bg-rose-50 text-rose-600'
+                                        : 'bg-emerald-50 text-emerald-600'
+                                    : 'bg-violet-50 text-violet-600',
+                            )}>
+                                {c.end_date
+                                    ? new Date(c.end_date) < new Date()
+                                        ? `${t('employees:expired')} ${fmtDate(c.end_date, dateLocale)}`
+                                        : `${t('employees:expires')} ${fmtDate(c.end_date, dateLocale)}`
+                                    : t('employees:open_ended')}
+                            </span>
+                        </div>
                     </div>
                     {/* Body */}
                     <div className="p-5 grid grid-cols-2 md:grid-cols-4 gap-6">
@@ -197,11 +212,12 @@ function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { emplo
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 20;
 
-    const { data: records = [], isLoading, isError } = useAttendanceHistory({
+    const { data: attendanceRes, isLoading, isError } = useAttendanceHistory({
         employee_id: employeeId,
         page,
         limit: PAGE_SIZE,
     });
+    const records: any[] = Array.isArray(attendanceRes) ? attendanceRes : ((attendanceRes as any)?.items || []);
 
     const STATUS_MAP: Record<string, { label: string; cls: string; icon: React.ElementType }> = {
         CheckedOut: { label: t('employees:complete'), cls: 'bg-emerald-50 text-emerald-600 border-emerald-100', icon: CheckCircle2 },

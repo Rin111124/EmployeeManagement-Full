@@ -1,4 +1,5 @@
 const attendanceService = require('../services/attendance.service');
+const { detectMissingCheckouts } = require('../jobs/missingCheckoutDetector.job');
 const auditService = require('../services/audit.service');
 const { AUDIT_ACTIONS } = require('../constants/auditActions');
 const { MANAGEMENT_ROLES } = require('../constants/roles');
@@ -203,6 +204,44 @@ const syncFromDevice = asyncHandler(async (req, res) => {
     res.status(200).json({ success: true, data: attendance });
 });
 
+const getSuspicious = asyncHandler(async (req, res) => {
+    const result = await attendanceService.getSuspiciousAttendances(req.query);
+    res.json({
+        success: true,
+        data: result,
+    });
+});
+
+const reviewAttendance = asyncHandler(async (req, res) => {
+    const result = await attendanceService.reviewAttendance(req.params.id, req.body, req.user._id);
+    res.json({
+        success: true,
+        message: 'Attendance review processed successfully',
+        data: result,
+    });
+});
+
+/**
+ * POST /api/v1/attendance/detect-missing-checkouts
+ * Kích hoạt thủ công job phát hiện missing checkout — dành cho HR/Admin/Manager.
+ * Trả về số bản ghi đã được cập nhật và danh sách ID tương ứng.
+ */
+const detectMissingCheckoutsHandler = asyncHandler(async (_req, res) => {
+    const result = await detectMissingCheckouts();
+    res.json({
+        success: true,
+        data: result,
+    });
+});
+
+const unassignedShiftsReport = asyncHandler(async (req, res) => {
+    const result = await attendanceService.getUnassignedShiftsReport(req.query);
+    res.json({
+        success: true,
+        data: result,
+    });
+});
+
 module.exports = {
     checkIn,
     checkOut,
@@ -214,4 +253,8 @@ module.exports = {
     dailyReport,
     monthlyReport,
     syncFromDevice,
+    getSuspicious,
+    reviewAttendance,
+    detectMissingCheckoutsHandler,
+    unassignedShiftsReport,
 };

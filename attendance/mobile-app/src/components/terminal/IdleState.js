@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, View, Text, Animated, TouchableOpacity, useWindowDimensions } from 'react-native';
-import { ScanFace, WifiOff, RefreshCw, Sparkles } from 'lucide-react-native';
+import { ScanFace, WifiOff, RefreshCw, Sparkles, ShieldAlert } from 'lucide-react-native';
 
 export default function IdleState({ 
   onStartScan, 
   connectionStatus = 'connected', 
+  isDeviceAuthorized = false,
   serverHost = '', 
-  onRetryConnection 
+  onRetryConnection,
+  onOpenSettings,
+  availableHeight,
 }) {
   const { width, height } = useWindowDimensions();
+  // Use availableHeight (after header/footer padding) if provided, else fall back to screen height
+  const effectiveHeight = availableHeight && availableHeight > 0 ? availableHeight : height;
   const [time, setTime] = useState(new Date());
   const [pulseAnim] = useState(() => new Animated.Value(1));
   const [spinAnim] = useState(() => new Animated.Value(0));
@@ -16,12 +21,16 @@ export default function IdleState({
   const isConnected = connectionStatus === 'connected';
   const isConnecting = connectionStatus === 'connecting';
   const isDisconnected = connectionStatus === 'disconnected';
+  const isReady = isConnected && isDeviceAuthorized;
+  const isUnauthorized = isConnected && !isDeviceAuthorized;
 
-  // Responsive oval dimensions: never overflow screen, adapt for tablet & landscape
+  // Responsive oval dimensions: cap at ~38% of AVAILABLE height (not full screen)
+  // This leaves room for the clock section (~90px) and action card (~68px) + gaps
   const isLandscape = width > height;
-  const minOvalHeight = height < 500 ? 130 : 190;
-  const targetOvalHeight = Math.min(Math.max(height * (isLandscape ? 0.35 : 0.38), minOvalHeight), 320);
-  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.72);
+  const minOvalHeight = effectiveHeight < 400 ? 110 : 140;
+  const maxOvalHeight = effectiveHeight * (isLandscape ? 0.45 : 0.40);
+  const targetOvalHeight = Math.min(Math.max(effectiveHeight * (isLandscape ? 0.30 : 0.34), minOvalHeight), maxOvalHeight, 240);
+  const targetOvalWidth = Math.min(targetOvalHeight * 0.74, width * 0.70);
 
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 1000);
@@ -65,32 +74,46 @@ export default function IdleState({
   const handlePress = () => {
     if (isDisconnected) {
       if (onRetryConnection) onRetryConnection();
+    } else if (isUnauthorized) {
+      if (onOpenSettings) onOpenSettings();
     } else {
       if (onStartScan) onStartScan();
     }
   };
 
-  const formattedDate = new Intl.DateTimeFormat('vi-VN', {
-    weekday: 'long',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric'
-  }).format(time);
+  const hours = String(time.getHours()).padStart(2, '0');
+  const minutes = String(time.getMinutes()).padStart(2, '0');
+  const timeString = `${hours}:${minutes}`;
 
-  const ovalBorderColor = isConnected 
+  let formattedDate = '';
+  try {
+    formattedDate = new Intl.DateTimeFormat('vi-VN', {
+      weekday: 'long',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    }).format(time);
+  } catch (_e) {
+    const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+    formattedDate = `${days[time.getDay()]}, ${time.getDate()}/${time.getMonth() + 1}/${time.getFullYear()}`;
+  }
+
+  const ovalBorderColor = isReady 
     ? 'rgba(56, 189, 248, 0.7)' // Sky blue
-    : isConnecting 
-      ? 'rgba(245, 158, 11, 0.7)' 
-      : 'rgba(239, 68, 68, 0.7)';
+    : isUnauthorized
+      ? 'rgba(245, 158, 11, 0.75)' // Amber
+      : isConnecting 
+        ? 'rgba(245, 158, 11, 0.7)' 
+        : 'rgba(239, 68, 68, 0.7)'; // Red
 
   return (
-    <TouchableOpacity 
-      style={styles.container} 
-      activeOpacity={1} 
-      onPress={handlePress}
-    >
+    <View style={styles.container}>
       {/* Modern Oval Face Biometric Guide (Responsive clamping) */}
-      <View style={styles.faceGuideArea}>
+      <TouchableOpacity 
+        style={styles.faceGuideArea} 
+        onPress={handlePress}
+        activeOpacity={0.9}
+      >
         <Animated.View 
           style={[
             styles.ovalFrame, 
@@ -111,18 +134,28 @@ export default function IdleState({
 
           {/* Guide Chip */}
           <View style={styles.guideChip}>
-            <Sparkles color="#38BDF8" size={12} />
-            <Text style={styles.guideChipText}>
-              {isDisconnected ? 'MẤT KẾT NỐI' : isConnecting ? 'ĐANG ĐỒNG BỘ...' : 'HƯỚNG MẶT VÀO KHUNG'}
+            {isUnauthorized ? (
+              <ShieldAlert color="#F59E0B" size={12} />
+            ) : (
+              <Sparkles color="#38BDF8" size={12} />
+            )}
+            <Text style={[styles.guideChipText, isUnauthorized && { color: '#F59E0B' }]}>
+              {isDisconnected 
+                ? 'MẤT KẾT NỐI' 
+                : isConnecting 
+                  ? 'ĐANG ĐỒNG BỘ...' 
+                  : isUnauthorized
+                    ? 'KIOSK CHƯA KÍCH HOẠT'
+                    : 'HƯỚNG MẶT VÀO KHUNG'}
             </Text>
           </View>
         </Animated.View>
-      </View>
+      </TouchableOpacity>
 
       {/* Clock & Date Section */}
       <View style={styles.clockSection}>
-        <Text style={[styles.clockTime, height < 700 && { fontSize: 38 }]}>
-          {time.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+        <Text style={[styles.clockTime, height < 700 && { fontSize: 36 }]}>
+          {timeString}
         </Text>
         <Text style={styles.clockDate}>{formattedDate}</Text>
       </View>
@@ -134,12 +167,12 @@ export default function IdleState({
             styles.actionCard,
             { width: Math.min(width * 0.88, 380) },
             isDisconnected && styles.actionCardDanger,
-            isConnecting && styles.actionCardWarning
+            (isConnecting || isUnauthorized) && styles.actionCardWarning
           ]}
           onPress={handlePress}
           activeOpacity={0.8}
         >
-          {isConnected && (
+          {isReady && (
             <>
               <View style={styles.actionIconBox}>
                 <ScanFace color="#10B981" size={24} />
@@ -147,6 +180,18 @@ export default function IdleState({
               <View style={styles.actionTextBox}>
                 <Text style={styles.actionTitle}>CHẠM ĐỂ ĐIỂM DANH</Text>
                 <Text style={styles.actionSubtitle}>Nhận diện khuôn mặt tức thì</Text>
+              </View>
+            </>
+          )}
+
+          {isUnauthorized && (
+            <>
+              <View style={[styles.actionIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.18)' }]}>
+                <ShieldAlert color="#F59E0B" size={22} />
+              </View>
+              <View style={styles.actionTextBox}>
+                <Text style={[styles.actionTitle, { color: '#F59E0B' }]}>KIOSK CHƯA KÍCH HOẠT</Text>
+                <Text style={styles.actionSubtitle}>Chạm để mở Cài đặt & gửi phê duyệt</Text>
               </View>
             </>
           )}
@@ -178,7 +223,7 @@ export default function IdleState({
           )}
         </TouchableOpacity>
       </View>
-    </TouchableOpacity>
+    </View>
   );
 }
 
@@ -187,16 +232,12 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
-    paddingVertical: 10,
-    zIndex: 20,
-    elevation: 20,
+    justifyContent: 'space-between',
+    paddingVertical: 8,
   },
   faceGuideArea: {
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 21,
-    elevation: 21,
   },
   ovalFrame: {
     borderWidth: 2.5,
@@ -254,51 +295,43 @@ const styles = StyleSheet.create({
   },
   clockSection: {
     alignItems: 'center',
-    zIndex: 22,
-    elevation: 22,
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    backgroundColor: 'rgba(15, 23, 42, 0.75)',
     borderRadius: 16,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   clockTime: {
     color: '#FFFFFF',
-    fontSize: 44,
+    fontSize: 42,
     fontWeight: '800',
     letterSpacing: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.5,
-    shadowRadius: 6,
-    zIndex: 24,
-    elevation: 24,
+    textAlign: 'center',
   },
   clockDate: {
     color: '#94A3B8',
     fontSize: 13,
     fontWeight: '600',
     marginTop: 2,
+    textAlign: 'center',
     textTransform: 'capitalize',
-    zIndex: 24,
-    elevation: 24,
   },
   actionCardWrapper: {
     width: '100%',
     alignItems: 'center',
-    paddingBottom: 20,
-    zIndex: 22,
-    elevation: 22,
+    paddingBottom: 8,
   },
   actionCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
-    paddingVertical: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    paddingVertical: 14,
     paddingHorizontal: 20,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.35)',
+    borderColor: 'rgba(16, 185, 129, 0.4)',
     shadowColor: '#10B981',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
@@ -314,8 +347,8 @@ const styles = StyleSheet.create({
     shadowColor: '#EF4444',
   },
   actionIconBox: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 12,
     backgroundColor: 'rgba(16, 185, 129, 0.15)',
     alignItems: 'center',
@@ -324,23 +357,17 @@ const styles = StyleSheet.create({
   actionTextBox: {
     flexDirection: 'column',
     flex: 1,
-    zIndex: 23,
-    elevation: 23,
   },
   actionTitle: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: 0.5,
-    zIndex: 24,
-    elevation: 24,
   },
   actionSubtitle: {
     color: '#94A3B8',
     fontSize: 12,
     fontWeight: '500',
     marginTop: 2,
-    zIndex: 24,
-    elevation: 24,
   },
 });

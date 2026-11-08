@@ -229,7 +229,7 @@ module.exports = {
     contract: (() => {
         const service = createCrudService(Contract, {
             resourceName: 'Contract',
-            allowedFilters: ['employee_id', 'status'],
+            allowedFilters: ['employee_id', 'status', 'type'],
             populate: ['employee_id'],
             sort: { createdAt: -1 },
         });
@@ -318,12 +318,28 @@ module.exports = {
         allowedFilters: ['contract_type_match'],
         searchFields: ['name', 'description'],
     }),
-    payroll: createCrudService(Payroll, {
-        resourceName: 'Payroll',
-        allowedFilters: ['employee_id', 'month', 'year'],
-        populate: 'employee_id',
-        sort: { year: -1, month: -1 },
-    }),
+    payroll: (() => {
+        const service = createCrudService(Payroll, {
+            resourceName: 'Payroll',
+            allowedFilters: ['employee_id', 'month', 'year', 'status'],
+            populate: 'employee_id',
+            sort: { year: -1, month: -1 },
+        });
+
+        const originalRemove = service.remove;
+        service.remove = async (id) => {
+            const current = await Payroll.findById(id);
+            if (!current) {
+                throw new AppError('Payroll not found', 404);
+            }
+            if (current.status === 'Finalized') {
+                throw new AppError('Finalized payroll records cannot be deleted.', 409);
+            }
+            return originalRemove(id);
+        };
+
+        return service;
+    })(),
     asset: (() => {
         const service = createCrudService(Asset, {
             resourceName: 'Asset',

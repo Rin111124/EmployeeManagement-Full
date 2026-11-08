@@ -93,4 +93,26 @@ describe('Security Audit: Seed & Shared Environment Credential Protection (P1-QA
             }
         }
     });
+
+    test('AUDIT-04: seed scripts guard against execution in production or staging', () => {
+        const seedFiles = [
+            '../scripts/seedLargeScaleData.js',
+            '../scripts/seedProfessionalData.js',
+            '../scripts/seedChatDemo.js',
+            '../scripts/seedEmployeeAttendance.js',
+            '../scripts/seedPayrollTestData.js',
+            '../scripts/seed_employees.js',
+        ];
+
+        for (const file of seedFiles) {
+            const fullPath = path.resolve(__dirname, file);
+            if (fs.existsSync(fullPath)) {
+                const content = fs.readFileSync(fullPath, 'utf8');
+                assert.ok(
+                    content.includes("process.env.NODE_ENV") && content.includes("production"),
+                    `${file} must include a guard against production execution`
+                );
+            }
+        }
+    });
 });

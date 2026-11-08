@@ -1,16 +1,25 @@
 import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
-import { AlertCircle } from 'lucide-react-native';
+import { AlertCircle, ShieldAlert } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-export default function Footer({ info, connectionStatus = 'connected', onRetryConnection }) {
+export default function Footer({ 
+  info, 
+  connectionStatus = 'connected', 
+  isDeviceAuthorized = false,
+  onRetryConnection, 
+  onOpenSettings,
+  terminalState = 'IDLE' 
+}) {
   const insets = useSafeAreaInsets();
   const isDisconnected = connectionStatus === 'disconnected';
+  const isUnauthorized = connectionStatus === 'connected' && !isDeviceAuthorized;
 
+  // Always show high-priority reconnection alert if disconnected
   if (isDisconnected) {
     return (
       <View 
-        style={[styles.footerContainer, { bottom: Math.max(insets.bottom + 10, 16) }]}
+        style={[styles.footerContainer, { bottom: Math.max(insets.bottom + 8, 14) }]}
         pointerEvents="box-none"
       >
         <TouchableOpacity 
@@ -27,14 +36,40 @@ export default function Footer({ info, connectionStatus = 'connected', onRetryCo
     );
   }
 
+  // Show authorization reminder if connected to network but kiosk is not approved yet
+  if (isUnauthorized && terminalState === 'IDLE') {
+    return (
+      <View 
+        style={[styles.footerContainer, { bottom: Math.max(insets.bottom + 8, 14) }]}
+        pointerEvents="box-none"
+      >
+        <TouchableOpacity 
+          style={[styles.alertPill, styles.unauthPill]}
+          onPress={onOpenSettings}
+          activeOpacity={0.8}
+        >
+          <ShieldAlert color="#F59E0B" size={14} />
+          <Text style={[styles.alertText, { color: '#FCD34D' }]}>
+            Kiosk chưa kích hoạt • Chạm để mở Cài đặt & gửi phê duyệt
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // During active states (scanning, result, registration), hide the generic hint to never block buttons or cards
+  if (terminalState !== 'IDLE') {
+    return null;
+  }
+
   return (
     <View 
-      style={[styles.footerContainer, { bottom: Math.max(insets.bottom + 10, 16) }]}
+      style={[styles.footerContainer, { bottom: Math.max(insets.bottom + 6, 12) }]}
       pointerEvents="box-none"
     >
       <View style={styles.hintPill}>
         <Text style={styles.hintText}>
-          Nhìn thẳng vào khung hình • Chạm màn hình để điểm danh
+          {info?.id ? `Thiết bị ${info.id} • Cổng ${info?.gate || '1'}` : 'Hệ thống điểm danh sinh trắc học AI'}
         </Text>
       </View>
     </View>
@@ -89,5 +124,9 @@ const styles = StyleSheet.create({
     color: '#F87171',
     fontSize: 12,
     fontWeight: '600',
+  },
+  unauthPill: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
   },
 });

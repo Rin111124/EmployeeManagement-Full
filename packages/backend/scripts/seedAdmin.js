@@ -43,8 +43,10 @@ async function seedAdmin() {
         existingUser.password_hash = password_hash;
         existingUser.roles = [ROLES.ADMIN];
         existingUser.is_active = true;
+        existingUser.failed_login_attempts = 0;
+        existingUser.lock_until = null;
         await existingUser.save();
-        console.log(`Admin user updated: ${username}`);
+        console.log(`Admin user updated and unlocked: ${username}`);
         process.exit(0);
     }
 

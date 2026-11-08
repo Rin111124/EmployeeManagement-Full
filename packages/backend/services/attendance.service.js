@@ -324,14 +324,14 @@ async function checkOut(payload) {
 
     const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
     attendance.worked_hours = metrics.worked_hours;
-    attendance.ot_hours = metrics.ot_hours;
+    attendance.calculated_ot_hours = metrics.calculated_ot_hours;
     await attendance.save();
 
     return attendance.populate('employee_id');
 }
 
 async function calculateWorkedHours(checkIn, checkOut, shiftConfig = null, workDate = null) {
-    if (!checkIn || !checkOut) return { worked_hours: 0, ot_hours: 0 };
+    if (!checkIn || !checkOut) return { worked_hours: 0, calculated_ot_hours: 0 };
     
     let cin = new Date(checkIn);
     let cout = new Date(normalizeCheckOutForOvernightShift(cin, checkOut));
@@ -369,7 +369,7 @@ async function calculateWorkedHours(checkIn, checkOut, shiftConfig = null, workD
         
         return {
             worked_hours: Math.round((totalMins / 60) * 100) / 100,
-            ot_hours: 0
+            calculated_ot_hours: 0
         };
     } catch (err) {
         logger.error('[CALC] Error calculating worked hours', { error: err.message });
@@ -377,7 +377,7 @@ async function calculateWorkedHours(checkIn, checkOut, shiftConfig = null, workD
         const totalHours = Math.round((diffMs / 3600000) * 100) / 100;
         return {
             worked_hours: Math.min(8, totalHours),
-            ot_hours: Math.max(0, totalHours - 8)
+            calculated_ot_hours: Math.max(0, totalHours - 8)
         };
     }
 }
@@ -462,7 +462,7 @@ async function createAttendance(payload) {
     if (check_out) {
         const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
         attendance.worked_hours = metrics.worked_hours;
-        attendance.ot_hours = metrics.ot_hours;
+        attendance.calculated_ot_hours = metrics.calculated_ot_hours;
     }
     await attendance.save();
 
@@ -471,7 +471,7 @@ async function createAttendance(payload) {
 
 function attendanceAuditSnapshot(attendance) {
     const snapshot = {};
-    for (const field of ['employee_id', 'work_date', 'check_in', 'check_out', 'status', 'method', 'device_id', 'worked_hours', 'ot_hours', 'late_minutes']) {
+    for (const field of ['employee_id', 'work_date', 'check_in', 'check_out', 'status', 'method', 'device_id', 'worked_hours', 'calculated_ot_hours', 'late_minutes']) {
         const value = attendance[field];
         snapshot[field] = value instanceof Date
             ? value.toISOString()
@@ -485,7 +485,7 @@ function attendanceAuditSnapshot(attendance) {
 }
 
 async function updateAttendance(id, payload, { includeAuditSnapshot = false } = {}) {
-    if (['worked_hours', 'ot_hours', 'late_minutes', 'shift_id'].some((field) =>
+    if (['worked_hours', 'calculated_ot_hours', 'late_minutes', 'shift_id'].some((field) =>
         Object.prototype.hasOwnProperty.call(payload, field))) {
         throw new AppError('Worked hours, overtime, lateness, and shift are derived or assigned values and cannot be edited directly', 400);
     }
@@ -524,11 +524,11 @@ async function updateAttendance(id, payload, { includeAuditSnapshot = false } = 
         if (attendance.check_in && attendance.check_out) {
             const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
             attendance.worked_hours = metrics.worked_hours;
-            attendance.ot_hours = metrics.ot_hours;
+            attendance.calculated_ot_hours = metrics.calculated_ot_hours;
             attendance.status = 'CheckedOut';
         } else {
             attendance.worked_hours = 0;
-            attendance.ot_hours = 0;
+            attendance.calculated_ot_hours = 0;
             if (attendance.check_in) attendance.status = 'CheckedIn';
         }
     }
@@ -566,7 +566,7 @@ async function monthlyReport(year, month) {
 
 function summarize(records, period) {
     const totalWorkedHours = records.reduce((sum, item) => sum + (item.worked_hours || 0), 0);
-    const totalOTHours = records.reduce((sum, item) => sum + (item.ot_hours || 0), 0);
+    const totalOTHours = records.reduce((sum, item) => sum + (item.calculated_ot_hours || 0), 0);
 
     return {
         period,
@@ -579,8 +579,65 @@ function summarize(records, period) {
     };
 }
 
+async function getUnassignedShiftsReport(query = {}) {
+    const filter = {
+        check_out: { $ne: null },
+        $or: [{ shift_id: { $exists: false } }, { shift_id: null }],
+    };
+
+    if (query.year && query.month) {
+        const { start, end } = monthRange(query.year, query.month);
+        filter.work_date = { $gte: start, $lte: end };
+    } else if (query.startDate && query.endDate) {
+        filter.work_date = {
+            $gte: new Date(query.startDate),
+            $lte: new Date(query.endDate),
+        };
+    }
+
+    if (query.employee_id) {
+        filter.employee_id = query.employee_id;
+    }
+
+    const records = await Attendance.find(filter)
+        .populate('employee_id', 'employee_code full_name department position email')
+        .sort({ work_date: -1, check_in: -1 })
+        .lean();
+
+    return {
+        total_unassigned_records: records.length,
+        period: query.year && query.month ? `${query.month}/${query.year}` : 'all',
+        warning_code: 'UNSCHEDULED_WORK_NO_SHIFT',
+        warning_message: 'Checkout records recorded without a scheduled shift assignment. Review required before payroll finalization.',
+        records: records.map((r) => ({
+            _id: r._id,
+            employee: r.employee_id,
+            work_date: r.work_date,
+            check_in: r.check_in,
+            check_out: r.check_out,
+            worked_hours: r.worked_hours,
+            review_status: r.review_status,
+            review_reason: r.review_reason,
+            method: r.method,
+            device_id: r.device_id,
+            is_offline: r.is_offline,
+        })),
+    };
+}
+
 async function syncFromDevice(payload) {
-    const { employee_id, check_in, check_out, device_id, confidence, method } = payload;
+    const {
+        employee_id,
+        check_in,
+        check_out,
+        device_id,
+        confidence,
+        method,
+        review_status,
+        review_reason,
+        is_offline,
+        offline_captured_at,
+    } = payload;
     const today = workDateFromTimestamp(new Date(check_in));
     logger.info('[SYNC] Receiving check-in from device', { employee_id, date: today.toISOString(), device_id });
     const mongoose = require('mongoose');
@@ -594,6 +651,10 @@ async function syncFromDevice(payload) {
     const lateMinutes = calculateLateMinutes(check_in, today, shiftConfig);
     const normalizedCheckOut = check_out ? normalizeCheckOutForOvernightShift(check_in, check_out) : null;
 
+    const isPendingReview = (review_status === 'pending' || review_status === 'pending_review' || is_offline);
+    const mappedReviewStatus = isPendingReview ? 'pending_review' : (review_status === 'approved' ? 'approved' : 'verified');
+    const mappedReviewReason = isPendingReview ? (review_reason || 'OFFLINE_SYNC_UNVERIFIED_LIVENESS') : null;
+
     let attendance = await Attendance.findOneAndUpdate(
         { employee_id, work_date: today },
         {
@@ -604,10 +665,14 @@ async function syncFromDevice(payload) {
                 method: method || 'face',
                 device_id: validDeviceId,
                 confidence: confidence || null,
+                offline_captured_at: offline_captured_at ? new Date(offline_captured_at) : null,
             },
             $set: {
                 shift_id: shiftId,
                 late_minutes: lateMinutes,
+                review_status: mappedReviewStatus,
+                review_reason: mappedReviewReason,
+                is_offline: Boolean(is_offline),
                 ...(normalizedCheckOut
                     ? { check_out: new Date(normalizedCheckOut), status: 'CheckedOut' }
                     : {}),
@@ -620,10 +685,66 @@ async function syncFromDevice(payload) {
     if (normalizedCheckOut) {
         const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
         attendance.worked_hours = metrics.worked_hours;
-        attendance.ot_hours = metrics.ot_hours;
+        attendance.calculated_ot_hours = metrics.calculated_ot_hours;
         await attendance.save();
     }
 
+    return attendance;
+}
+
+async function getSuspiciousAttendances(query = {}) {
+    const page = Math.max(1, parseInt(query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 20));
+    const skip = (page - 1) * limit;
+
+    const filter = {
+        review_status: query.review_status || 'pending_review',
+    };
+    if (query.employee_id) filter.employee_id = query.employee_id;
+    if (query.device_id) filter.device_id = query.device_id;
+    if (query.is_offline !== undefined) filter.is_offline = query.is_offline === 'true';
+
+    const [items, total] = await Promise.all([
+        Attendance.find(filter)
+            .populate('employee_id', 'employee_id full_name email department position')
+            .populate('device_id', 'device_name location device_id')
+            .sort({ work_date: -1, createdAt: -1 })
+            .skip(skip)
+            .limit(limit)
+            .lean(),
+        Attendance.countDocuments(filter),
+    ]);
+
+    return {
+        items,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+        },
+    };
+}
+
+async function reviewAttendance(id, { decision, reason }, reviewerId) {
+    if (!['approved', 'rejected'].includes(decision)) {
+        throw new AppError('Invalid review decision. Must be approved or rejected', 400);
+    }
+
+    const attendance = await Attendance.findById(id);
+    if (!attendance) {
+        throw new AppError('Attendance record not found', 404);
+    }
+
+    attendance.review_status = decision;
+    attendance.review_reason = reason || `Reviewed by admin (${decision})`;
+    if (decision === 'rejected') {
+        attendance.status = 'MissingCheckout';
+        attendance.worked_hours = 0;
+    }
+    await attendance.save();
+
+    logger.info('[REVIEW] Attendance reviewed', { id, decision, reason, reviewerId });
     return attendance;
 }
 
@@ -641,4 +762,7 @@ module.exports = {
     dailyReport,
     monthlyReport,
     syncFromDevice,
+    getSuspiciousAttendances,
+    reviewAttendance,
+    getUnassignedShiftsReport,
 };

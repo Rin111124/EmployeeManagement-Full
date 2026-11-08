@@ -32,6 +32,10 @@ async function pushAttendanceToAdmin(record, options = {}) {
         device_id: record.device_id,
         confidence: record.confidence,
         method: record.method || 'face',
+        review_status: record.review_status || 'none',
+        review_reason: record.review_reason || null,
+        is_offline: Boolean(record.is_offline),
+        offline_captured_at: record.offline_captured_at || null,
     }, options);
 
     // Trigger immediate sync asynchronously

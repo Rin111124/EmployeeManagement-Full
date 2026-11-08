@@ -45,6 +45,8 @@ const authenticate = asyncHandler(async (req, res, next) => {
     next();
 });
 
+const PRIVILEGED_ROLES = ['Admin', 'HR', 'Manager', 'admin', 'hr', 'manager'];
+
 const authorize = (...roles) => (req, res, next) => {
     const userRoles = req.user?.roles || [];
     const allowed = roles.some((role) => userRoles.includes(role));
@@ -53,12 +55,43 @@ const authorize = (...roles) => (req, res, next) => {
         return next(new AppError('You do not have permission to access this resource', 403));
     }
 
+    // 2FA Enforcement Policy for Privileged Roles:
+    // If user has a privileged role (Admin, HR), 2FA MUST be enabled to execute privileged operations.
+    // In production, staging, or when ENFORCE_2FA_PRIVILEGED=true, the backend blocks privileged sessions.
+    const isEnforce2FA = process.env.ENFORCE_2FA_PRIVILEGED === 'true' || 
+                         ['production', 'staging'].includes(process.env.NODE_ENV);
+
+    const isPrivilegedAction = roles.some((r) => PRIVILEGED_ROLES.includes(r));
+    const userIsPrivileged = userRoles.some((r) => PRIVILEGED_ROLES.includes(r));
+
+    if (isEnforce2FA && isPrivilegedAction && userIsPrivileged && !req.user?.two_factor_enabled) {
+        const error = new AppError(
+            'Two-factor authentication (2FA) is strictly required for privileged administrative roles. Please complete 2FA setup before accessing privileged resources.',
+            403
+        );
+        error.code = '2FA_ENROLLMENT_REQUIRED';
+        return next(error);
+    }
+
     next();
 };
 
 const authorizeSelfOrRoles = (getOwnerId, ...roles) => asyncHandler(async (req, res, next) => {
     const userRoles = req.user?.roles || [];
     if (roles.some((role) => userRoles.includes(role))) {
+        const isEnforce2FA = process.env.ENFORCE_2FA_PRIVILEGED === 'true' || 
+                             ['production', 'staging'].includes(process.env.NODE_ENV);
+        const isPrivilegedAction = roles.some((r) => PRIVILEGED_ROLES.includes(r));
+        const userIsPrivileged = userRoles.some((r) => PRIVILEGED_ROLES.includes(r));
+
+        if (isEnforce2FA && isPrivilegedAction && userIsPrivileged && !req.user?.two_factor_enabled) {
+            const error = new AppError(
+                'Two-factor authentication (2FA) is strictly required for privileged administrative roles. Please complete 2FA setup before accessing privileged resources.',
+                403
+            );
+            error.code = '2FA_ENROLLMENT_REQUIRED';
+            return next(error);
+        }
         return next();
     }
 
@@ -71,8 +104,21 @@ const authorizeSelfOrRoles = (getOwnerId, ...roles) => asyncHandler(async (req, 
     return next(new AppError('You do not have permission to access this resource', 403));
 });
 
+const require2FA = (req, res, next) => {
+    if (!req.user?.two_factor_enabled) {
+        const error = new AppError(
+            'Two-factor authentication (2FA) is strictly required for this resource.',
+            403
+        );
+        error.code = '2FA_ENROLLMENT_REQUIRED';
+        return next(error);
+    }
+    next();
+};
+
 module.exports = {
     authenticate,
     authorize,
     authorizeSelfOrRoles,
+    require2FA,
 };

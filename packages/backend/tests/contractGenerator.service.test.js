@@ -255,3 +255,23 @@ test('contractGenerator: salary below 1M or above 100M falls back to plain VND s
     // numberToVietnameseWords returns plain VND for values outside millions range
     assert.ok(md.includes('500.000 VND') || md.includes('500,000 VND') || md.includes('500000'), 'Should format small salary as plain VND');
 });
+
+test('contractGenerator: handles empty or null fields without throwing', () => {
+    const emptyData = {
+        metadata: {},
+        company: {},
+        employee: {},
+        job: {},
+        compensation: {},
+        terms: {}
+    };
+    const md = generateMarkdownContract(emptyData);
+    assert.ok(typeof md === 'string');
+    assert.ok(md.includes('HỢP ĐỒNG LAO ĐỘNG'));
+});
+
+test('contractGenerator: handles completely empty call', () => {
+    const md = generateMarkdownContract();
+    assert.ok(typeof md === 'string');
+    assert.ok(md.includes('HỢP ĐỒNG LAO ĐỘNG'));
+});

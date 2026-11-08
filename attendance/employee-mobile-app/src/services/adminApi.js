@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 const STORAGE_KEYS = {
   accessToken: 'employee_access_token',
@@ -24,22 +25,93 @@ function readPublicEnv(key) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+export function isProduction() {
+  return typeof __DEV__ !== 'undefined' ? !__DEV__ : process.env.NODE_ENV === 'production';
+}
+
 export function getDefaultAdminUrl() {
   const configuredUrl = readPublicEnv('EXPO_PUBLIC_ADMIN_URL');
-  if (configuredUrl) return normalizeAdminUrl(configuredUrl);
+  if (configuredUrl) {
+    return normalizeAdminUrl(configuredUrl);
+  }
 
-  const host = readPublicEnv('EXPO_PUBLIC_API_HOST') || getExpoHost() || 'localhost';
-  return `http://${host}:5000/api/v1`;
+  // Trên môi trường production, chỉ sử dụng HTTPS và biến môi trường cấu hình, không fallback HTTP cục bộ
+  if (isProduction()) {
+    const prodHost = readPublicEnv('EXPO_PUBLIC_API_HOST');
+    if (prodHost) {
+      return normalizeAdminUrl(`https://${prodHost}/api/v1`);
+    }
+    return '';
+  }
+
+  const expoHost = getExpoHost();
+  if (expoHost && expoHost !== 'localhost' && expoHost !== '127.0.0.1') {
+    return `http://${expoHost}:5000/api/v1`;
+  }
+
+  const envHost = readPublicEnv('EXPO_PUBLIC_API_HOST');
+  if (envHost && envHost !== 'localhost' && envHost !== '127.0.0.1') {
+    return `http://${envHost}:5000/api/v1`;
+  }
+
+  if (Platform.OS === 'android') {
+    return 'http://10.0.2.2:5000/api/v1';
+  }
+
+  return 'http://localhost:5000/api/v1';
 }
 
 function hasConfiguredAdminUrl() {
-  return Boolean(readPublicEnv('EXPO_PUBLIC_ADMIN_URL'));
+  const url = readPublicEnv('EXPO_PUBLIC_ADMIN_URL');
+  return Boolean(url && !url.includes('localhost') && !url.includes('127.0.0.1'));
 }
 
 export function normalizeAdminUrl(value) {
   const trimmed = String(value || '').trim().replace(/\/+$/, '');
   if (!trimmed) return getDefaultAdminUrl();
-  return trimmed.includes('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+  const result = trimmed.includes('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+  if (isProduction() && !result.toLowerCase().startsWith('https://')) {
+    throw new Error('Chỉ chấp nhận giao thức bảo mật HTTPS (https://) trên môi trường phát hành Production.');
+  }
+  return result;
+}
+
+export function getCandidateAdminUrls() {
+  const defaultUrl = getDefaultAdminUrl();
+  const list = [];
+  if (defaultUrl) {
+    list.push({ label: `Cấu hình chính (${defaultUrl})`, url: defaultUrl });
+  }
+
+  // Bỏ toàn bộ danh sách URL HTTP nội bộ / dev / emulator khi ở chế độ phát hành (Production)
+  if (isProduction()) {
+    return list.filter(item => item.url.startsWith('https://'));
+  }
+
+  const expoHost = getExpoHost();
+  if (expoHost && expoHost !== 'localhost' && expoHost !== '127.0.0.1' && !list.some((x) => x.url.includes(expoHost))) {
+    list.push({ label: `Direct :5000 (${expoHost})`, url: `http://${expoHost}:5000/api/v1` });
+    list.push({ label: `Nginx Port 80 (${expoHost})`, url: `http://${expoHost}/api/v1` });
+  }
+  if (Platform.OS === 'android') {
+    list.push({ label: 'Emulator :5000 (10.0.2.2)', url: 'http://10.0.2.2:5000/api/v1' });
+    list.push({ label: 'Emulator Nginx (10.0.2.2)', url: 'http://10.0.2.2/api/v1' });
+  }
+  list.push({ label: 'Localhost:5000', url: 'http://localhost:5000/api/v1' });
+  return list;
+}
+
+export async function testAdminUrl(url) {
+  const target = normalizeAdminUrl(url);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch(`${target}/ping`, { signal: controller.signal });
+    clearTimeout(timer);
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Khong the ket noi' };
+  }
 }
 
 async function readJson(response) {
@@ -86,6 +158,22 @@ async function secureRemoveItem(key) {
   await AsyncStorage.removeItem(key);
 }
 
+async function fetchWithTimeout(url, init, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return res;
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error(`Quá thời gian kết nối (${timeoutMs / 1000}s) tới ${url}. Vui lòng kiểm tra lại URL API hoặc kết nối Tailscale.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function loadStoredSession() {
   const [accessToken, refreshToken, userRaw, adminUrl] = await Promise.all([
     secureGetItem(STORAGE_KEYS.accessToken),
@@ -94,17 +182,25 @@ export async function loadStoredSession() {
     AsyncStorage.getItem(STORAGE_KEYS.adminUrl),
   ]);
 
+  const defaultUrl = getDefaultAdminUrl();
+  const effectiveUrl = hasConfiguredAdminUrl()
+    ? defaultUrl
+    : (adminUrl ? normalizeAdminUrl(adminUrl) : defaultUrl);
+
   return {
     accessToken,
     refreshToken,
     user: userRaw ? JSON.parse(userRaw) : null,
-    adminUrl: normalizeAdminUrl(hasConfiguredAdminUrl() ? getDefaultAdminUrl() : (adminUrl || getDefaultAdminUrl())),
+    adminUrl: effectiveUrl,
   };
 }
 
 export async function saveAdminUrl(adminUrl) {
-  if (hasConfiguredAdminUrl()) return;
-  await AsyncStorage.setItem(STORAGE_KEYS.adminUrl, normalizeAdminUrl(adminUrl));
+  const normalized = normalizeAdminUrl(adminUrl);
+  if (isProduction() && !normalized.toLowerCase().startsWith('https://')) {
+    throw new Error('Chỉ chấp nhận URL an toàn HTTPS trên môi trường Production.');
+  }
+  await AsyncStorage.setItem(STORAGE_KEYS.adminUrl, normalized);
 }
 
 async function saveSession(payload) {
@@ -160,7 +256,31 @@ export function createAdminClient(getState, setState) {
       init.body = JSON.stringify(init.body);
     }
 
-    const response = await fetch(`${state.adminUrl}${path}`, init);
+    let response;
+    try {
+      response = await fetchWithTimeout(`${state.adminUrl}${path}`, init, 8000);
+    } catch (networkError) {
+      // Auto-fallback: If port 5000 fails, try port 80 (Nginx), or vice versa
+      const currentUrl = state.adminUrl;
+      let alternateUrl = null;
+      if (currentUrl.includes(':5000')) {
+        alternateUrl = currentUrl.replace(':5000', '');
+      } else {
+        alternateUrl = currentUrl.replace(/^(https?:\/\/[^/:]+)/, '$1:5000');
+      }
+
+      if (alternateUrl && alternateUrl !== currentUrl) {
+        try {
+          response = await fetchWithTimeout(`${alternateUrl}${path}`, init, 8000);
+          await saveAdminUrl(alternateUrl);
+          setState((prev) => ({ ...prev, adminUrl: alternateUrl }));
+        } catch {
+          throw networkError;
+        }
+      } else {
+        throw networkError;
+      }
+    }
 
     if (response.status === 401 && retry && state.refreshToken && path !== '/auth/login') {
       const refreshed = await refreshToken();
@@ -200,11 +320,11 @@ export function createAdminClient(getState, setState) {
   async function refreshToken() {
     const state = getState();
     try {
-      const response = await fetch(`${state.adminUrl}/auth/refresh`, {
+      const response = await fetchWithTimeout(`${state.adminUrl}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: state.refreshToken }),
-      });
+      }, 8000);
 
       if (!response.ok) return false;
       const data = await readJson(response);
@@ -236,6 +356,9 @@ export function createAdminClient(getState, setState) {
       setState((prev) => ({ ...prev, accessToken: null, refreshToken: null, user: null }));
     },
     clearLocalSession: expireLocalSession,
+    getState: () => getState(),
+    getAdminUrl: () => getState().adminUrl,
+    getAccessToken: () => getState().accessToken,
     getMe: () => request('/auth/me'),
     getEmployee: (id) => request(`/employees/${id}`),
     getAttendance: (params) => request(`/attendance/history?${new URLSearchParams(params).toString()}`),
@@ -246,6 +369,33 @@ export function createAdminClient(getState, setState) {
     getLeaveRequests: (params) => request(`/leave-requests?${new URLSearchParams(params).toString()}`),
     getOvertimeRequests: (params) => request(`/overtime?${new URLSearchParams(params).toString()}`),
     createLeaveRequest: (payload) => request('/leave-requests/mine', { method: 'POST', body: payload }),
+    updateLeaveRequest: (id, payload) => request(`/leave-requests/${id}/mine`, { method: 'PATCH', body: payload }),
+    cancelLeaveRequest: (id) => request(`/leave-requests/${id}/cancel`, { method: 'POST', body: {} }),
     createOvertimeRequest: (payload) => request('/overtime/mine', { method: 'POST', body: payload }),
+    updateOwnProfile: (payload) => request('/employees/me/profile', { method: 'PATCH', body: payload }),
+    getAttendanceDisputes: (params = {}) => request(`/attendance-disputes?${new URLSearchParams(params).toString()}`),
+    createAttendanceDispute: (payload) => request('/attendance-disputes', { method: 'POST', body: payload }),
+    cancelAttendanceDispute: (id) => request(`/attendance-disputes/${id}/cancel`, { method: 'POST', body: {} }),
+    getGrievances: (params = {}) => request(`/grievances?${new URLSearchParams(params).toString()}`),
+    getGrievance: (id) => request(`/grievances/${id}`),
+    createGrievance: (payload) => request('/grievances', { method: 'POST', body: payload }),
+    addGrievanceComment: (id, payload) => request(`/grievances/${id}/comments`, { method: 'POST', body: payload }),
+    getConversations: () => request('/conversations'),
+    getConversation: (id) => request(`/conversations/${id}`),
+    syncOrgChatGroups: () => request('/conversations/sync-org-groups', { method: 'POST' }),
+    createDirectConversation: (recipientEmployeeId) => request('/conversations/direct', { method: 'POST', body: { recipient_employee_id: recipientEmployeeId } }),
+    createGroupConversation: (payload) => request('/conversations/group', { method: 'POST', body: payload }),
+    getMessages: (conversationId, params = {}) => request(`/conversations/${conversationId}/messages?${new URLSearchParams(params).toString()}`),
+    searchMessages: (conversationId, params = {}) => request(`/conversations/${conversationId}/messages/search?${new URLSearchParams(params).toString()}`),
+    sendMessage: (conversationId, payload) => request(`/conversations/${conversationId}/messages`, { method: 'POST', body: payload }),
+    markConversationAsRead: (conversationId) => request(`/conversations/${conversationId}/read`, { method: 'POST', body: {} }),
+    markMessagesAsDelivered: (conversationId, messageIds) => request(`/conversations/${conversationId}/delivered`, { method: 'POST', body: { message_ids: messageIds } }),
+    addGroupMembers: (conversationId, memberEmployeeIds) => request(`/conversations/${conversationId}/members`, { method: 'POST', body: { member_employee_ids: memberEmployeeIds } }),
+    removeGroupMember: (conversationId, memberId) => request(`/conversations/${conversationId}/members/${memberId}`, { method: 'DELETE' }),
+    updateGroupInfo: (conversationId, payload) => request(`/conversations/${conversationId}`, { method: 'PATCH', body: payload }),
+    toggleReaction: (conversationId, messageId, emoji) => request(`/conversations/${conversationId}/messages/${messageId}/reactions`, { method: 'POST', body: { emoji } }),
+    getColleagues: () => request('/conversations/colleagues'),
+    askChatbot: (question, history = []) => request('/chatbot/ask', { method: 'POST', body: { question, history } }),
+    confirmChatbotAction: (token) => request('/chatbot/action/confirm', { method: 'POST', body: { confirmation_token: token } }),
   };
 }

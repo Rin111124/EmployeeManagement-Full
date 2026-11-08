@@ -39,6 +39,9 @@ const seedEmployees = [
 ];
 
 async function runSeed() {
+  if (['production', 'staging'].includes(process.env.NODE_ENV)) {
+    throw new Error('Seed scripts with mock data are strictly prohibited in production or staging environments.');
+  }
   try {
     console.log('Connecting to MongoDB: ' + env.mongoUri);
     await mongoose.connect(env.mongoUri);

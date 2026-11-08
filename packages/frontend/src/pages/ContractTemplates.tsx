@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
     FileCode, Plus, Search, Trash2, Edit2, 
     Save, FileText, Layout, Info, CheckCircle2,
@@ -242,10 +242,31 @@ export default function ContractTemplates() {
                                             <Info size={14} className="text-secondary" />
                                             <span className="text-[10px] font-black text-primary-container uppercase">{t('contractTemplates:available_variables')}</span>
                                         </div>
-                                        <div className="grid grid-cols-1 gap-1">
-                                            {['EMPLOYEE_NAME', 'BASE_SALARY', 'START_DATE', 'COMPANY_NAME', 'CONTRACT_NUMBER'].map(v => (
-                                                <div key={v} className="px-2 py-1 bg-white border border-outline-variant/20 rounded-md text-[9px] font-mono text-outline-variant flex justify-between group">
-                                                    <span>{'{{'}{v}{'}}'}</span>
+                                        <div className="grid grid-cols-1 gap-1 max-h-56 overflow-y-auto pr-1">
+                                            {[
+                                                'EMPLOYEE_NAME', 
+                                                'EMPLOYEE_NAME_EN', 
+                                                'EMPLOYEE_DOB', 
+                                                'EMPLOYEE_ID', 
+                                                'EMPLOYEE_ADDRESS',
+                                                'JOB_TITLE',
+                                                'JOB_TITLE_EN',
+                                                'DEPARTMENT',
+                                                'START_DATE', 
+                                                'END_DATE', 
+                                                'BASE_SALARY', 
+                                                'BASE_SALARY_WORDS', 
+                                                'CONTRACT_NUMBER', 
+                                                'COMPANY_NAME', 
+                                                'COMPANY_REPRESENTATIVE',
+                                                'COMPANY_POSITION',
+                                                'COMPANY_ADDRESS',
+                                                'COMPANY_TAX_CODE',
+                                                'SIGNED_DATE',
+                                                'SIGNED_PLACE'
+                                            ].map(v => (
+                                                <div key={v} className="px-2 py-1 bg-white border border-outline-variant/20 rounded-md text-[9px] font-mono text-outline-variant flex justify-between items-center group">
+                                                    <span className="truncate">{'{{'}{v}{'}}'}</span>
                                                     <button onClick={() => {
                                                         const ta = document.getElementById('template-editor') as HTMLTextAreaElement;
                                                         if (ta) {
@@ -257,7 +278,7 @@ export default function ContractTemplates() {
                                                             const newValue = before + `{{${v}}}` + after;
                                                             setFormData({ ...formData, html_content: newValue });
                                                         }
-                                                    }} className="text-secondary opacity-0 group-hover:opacity-100">+ {t('common:add')}</button>
+                                                    }} className="text-secondary opacity-0 group-hover:opacity-100 font-bold ml-1">+ {t('common:add')}</button>
                                                 </div>
                                             ))}
                                         </div>
@@ -271,7 +292,37 @@ export default function ContractTemplates() {
                                     <div className="w-full h-full p-8 bg-surface/30 overflow-y-auto">
                                         <div className="w-full h-full bg-white shadow-2xl rounded-lg mx-auto overflow-hidden">
                                             <iframe 
-                                                srcDoc={formData.html_content} 
+                                                srcDoc={(() => {
+                                                    let html = formData.html_content;
+                                                    const sample: Record<string, string> = {
+                                                        CONTRACT_NUMBER: 'HDLD/2026/EMP001',
+                                                        SIGNED_DATE: new Date().toLocaleDateString('vi-VN'),
+                                                        SIGNED_PLACE: 'Hà Nội',
+                                                        COMPANY_NAME: 'CÔNG TY CỔ PHẦN CÔNG NGHỆ ANTIGRAVITY',
+                                                        COMPANY_NAME_EN: 'ANTIGRAVITY TECHNOLOGY JOINT STOCK COMPANY',
+                                                        COMPANY_ADDRESS: 'Tầng 12, Tòa nhà Antigravity, Hà Nội',
+                                                        COMPANY_TAX_CODE: '0102030405',
+                                                        COMPANY_REPRESENTATIVE: 'Nguyễn Văn A',
+                                                        COMPANY_POSITION: 'Tổng Giám Đốc',
+                                                        EMPLOYEE_NAME: 'Trần Thị Mai',
+                                                        EMPLOYEE_NAME_EN: 'TRAN THI MAI',
+                                                        EMPLOYEE_DOB: '15/08/1995',
+                                                        EMPLOYEE_ID: '001195001234',
+                                                        EMPLOYEE_ADDRESS: 'Số 45 Đường Giải Phóng, Hai Bà Trưng, Hà Nội',
+                                                        JOB_TITLE: 'Kỹ sư Phần mềm',
+                                                        JOB_TITLE_EN: 'Software Engineer',
+                                                        DEPARTMENT: 'Phòng Phát triển Phần mềm',
+                                                        START_DATE: '01/01/2026',
+                                                        END_DATE: '31/12/2026',
+                                                        BASE_SALARY: '25.000.000 VND',
+                                                        BASE_SALARY_WORDS: 'Hai mươi lăm triệu đồng chẵn',
+                                                    };
+                                                    Object.entries(sample).forEach(([key, val]) => {
+                                                        const regex = new RegExp(`{{${key}}}`, 'g');
+                                                        html = html.replace(regex, val);
+                                                    });
+                                                    return html;
+                                                })()} 
                                                 sandbox=""
                                                 className="w-full h-full border-none"
                                                 title={t('contractTemplates:template_preview')}

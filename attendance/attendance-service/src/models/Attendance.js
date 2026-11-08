@@ -24,8 +24,31 @@ const attendanceSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: ['present', 'late', 'early_leave', 'absent'],
+        enum: ['present', 'late', 'early_leave', 'absent', 'pending_review'],
         default: 'present'
+    },
+    review_status: {
+        type: String,
+        enum: ['none', 'pending', 'approved', 'rejected'],
+        default: 'none',
+        index: true,
+    },
+    review_reason: {
+        type: String,
+        default: null,
+    },
+    is_offline: {
+        type: Boolean,
+        default: false,
+        index: true,
+    },
+    offline_captured_at: {
+        type: Date,
+        default: null,
+    },
+    challenge_token: {
+        type: String,
+        default: null,
     },
     confidence: {
         type: Number, // AI confidence score

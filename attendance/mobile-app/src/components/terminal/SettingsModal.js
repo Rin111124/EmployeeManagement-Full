@@ -1,42 +1,124 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, Text, TextInput, TouchableOpacity, Modal, ScrollView, ActivityIndicator } from 'react-native';
-import { Settings, Server, Fingerprint, Save, X, Activity, Cpu, LayoutGrid, Radio, ShieldCheck, RefreshCw, Wifi, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react-native';
+import {
+  StyleSheet,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Modal,
+  ScrollView,
+  ActivityIndicator,
+  Platform,
+} from 'react-native';
+import {
+  Settings,
+  Server,
+  Fingerprint,
+  Save,
+  X,
+  Camera,
+  ShieldCheck,
+  RefreshCw,
+  Wifi,
+  CheckCircle2,
+  AlertCircle,
+  Sparkles,
+  Smartphone,
+  Globe,
+  ChevronDown,
+  ChevronUp,
+  Sliders,
+  Check,
+} from 'lucide-react-native';
 import * as Network from 'expo-network';
 import { Theme, Glows } from '../../theme/theme';
 import { deviceApi, getDefaultApiConfig, updateApiConfig } from '../../services/api';
-import { discoverServerHost } from '../../services/discovery';
+import { discoverServerHost, probeHost } from '../../services/discovery';
 import { reconnectSocketWithToken } from '../../services/socket';
 
-export default function SettingsModal({ visible, onClose, onSave, onStartRegistration, currentConfig, onOpenAdmin }) {
-  const [config, setConfig] = useState(currentConfig || {
-    ...getDefaultApiConfig(),
-    terminalId: 'CAM-042',
-  });
+export default function SettingsModal({
+  visible,
+  onClose,
+  onSave,
+  onStartRegistration,
+  currentConfig,
+}) {
+  const [config, setConfig] = useState(
+    currentConfig || {
+      ...getDefaultApiConfig(),
+      terminalId: 'CAM-042',
+      location: 'Cổng chính - Tòa nhà A',
+      cameraFacing: 'front',
+    }
+  );
+
   const [isRequesting, setIsRequesting] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState('');
   const [scanResult, setScanResult] = useState(null);
-  const [deviceIp, setDeviceIp] = useState('');
 
+  const isProduction = typeof __DEV__ !== 'undefined' ? !__DEV__ : process.env.NODE_ENV === 'production';
+
+  const handleSave = () => {
+    if (isProduction) {
+      const urls = [
+        { label: 'Admin Server URL', val: config.adminUrl },
+        { label: 'AI Service URL', val: config.aiServiceUrl },
+        { label: 'Attendance URL', val: config.attendanceUrl },
+      ];
+      for (const u of urls) {
+        if (u.val && !u.val.trim().toLowerCase().startsWith('https://')) {
+          alert(`Lỗi bảo mật: Trong môi trường Production, ${u.label} bắt buộc phải sử dụng giao thức bảo mật HTTPS (https://). Giao thức HTTP không an toàn bị từ chối.`);
+          return;
+        }
+      }
+    }
+    onSave(config);
+  };
+
+  const [isTestingPing, setIsTestingPing] = useState(false);
+  const [pingResult, setPingResult] = useState(null);
+
+  const [hasToken, setHasToken] = useState(false);
+  const [deviceIp, setDeviceIp] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  // Lấy IP thật của thiết bị và kiểm tra token khi mở modal
   useEffect(() => {
-    // Lấy IP thật của thiết bị khi mount
-    Network.getIpAddressAsync().then(ip => setDeviceIp(ip)).catch(() => {});
+    Network.getIpAddressAsync()
+      .then((ip) => setDeviceIp(ip || '127.0.0.1'))
+      .catch(() => setDeviceIp('127.0.0.1'));
   }, []);
 
   const [prevVisible, setPrevVisible] = useState(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
-    if (visible && currentConfig) {
-      setConfig(currentConfig);
+    if (visible) {
+      if (currentConfig) {
+        setConfig({
+          cameraFacing: 'front',
+          location: 'Cổng chính - Tòa nhà A',
+          ...currentConfig,
+        });
+      }
       setScanResult(null);
       setScanProgress('');
+      setPingResult(null);
+
+      // Kiểm tra trạng thái xác thực token hiện tại của kiosk
+      deviceApi
+        .getToken()
+        .then((token) => setHasToken(Boolean(token)))
+        .catch(() => setHasToken(false));
     }
   }
 
+  // Tự động dò tìm IP máy chủ trong mạng LAN / Wi-Fi
   const handleAutoDiscover = async () => {
     setIsScanning(true);
     setScanResult(null);
-    setScanProgress('Đang chuẩn bị quét mạng...');
+    setPingResult(null);
+    setScanProgress('Đang quét dải mạng Wi-Fi / LAN...');
 
     try {
       const result = await discoverServerHost((msg) => setScanProgress(msg));
@@ -51,19 +133,21 @@ export default function SettingsModal({ visible, onClose, onSave, onStartRegistr
         updateApiConfig(updated);
         setScanResult({
           success: true,
-          message: `Đã tìm thấy máy chủ tại: ${result.host}`,
+          message: `Đã kết nối thành công tới máy chủ: ${result.host}`,
           host: result.host,
         });
       } else {
         setScanResult({
           success: false,
-          message: result.message || 'Không tìm thấy máy chủ trong mạng LAN.',
+          message:
+            result.message ||
+            'Không tìm thấy máy chủ trong mạng LAN. Hãy kiểm tra máy tính và thiết bị này cùng chung một mạng Wi-Fi.',
         });
       }
     } catch (err) {
       setScanResult({
         success: false,
-        message: 'Lỗi trong quá trình quét: ' + err.message,
+        message: 'Lỗi trong quá trình quét mạng: ' + err.message,
       });
     } finally {
       setIsScanning(false);
@@ -71,6 +155,51 @@ export default function SettingsModal({ visible, onClose, onSave, onStartRegistr
     }
   };
 
+  // Kiểm tra Ping tới URL máy chủ hiện tại
+  const handleTestConnection = async () => {
+    setIsTestingPing(true);
+    setPingResult(null);
+    try {
+      const isAlive = await probeHost(config.adminUrl, 2500);
+      if (isAlive) {
+        setPingResult({
+          success: true,
+          message: `Máy chủ phản hồi tốt tại ${config.adminUrl} (HTTP 200 OK)`,
+        });
+      } else {
+        setPingResult({
+          success: false,
+          message: `Không có phản hồi từ ${config.adminUrl}. Vui lòng kiểm tra lại địa chỉ IP hoặc Wi-Fi.`,
+        });
+      }
+    } catch (err) {
+      setPingResult({
+        success: false,
+        message: 'Không thể kết nối: ' + err.message,
+      });
+    } finally {
+      setIsTestingPing(false);
+    }
+  };
+
+  // Phím tắt cấu hình môi trường máy ảo Android
+  const handleUseAndroidEmulator = () => {
+    const updated = {
+      ...config,
+      adminUrl: 'http://10.0.2.2:5000',
+      aiServiceUrl: 'http://10.0.2.2:8000',
+      attendanceUrl: 'http://10.0.2.2:5001/api',
+    };
+    setConfig(updated);
+    updateApiConfig(updated);
+    setScanResult({
+      success: true,
+      message: 'Đã chuyển sang cấu hình máy ảo Android (10.0.2.2:5000)',
+      host: '10.0.2.2',
+    });
+  };
+
+  // Phím tắt cấu hình Localhost PC
   const handleUseLocalhost = () => {
     const updated = {
       ...config,
@@ -82,15 +211,15 @@ export default function SettingsModal({ visible, onClose, onSave, onStartRegistr
     updateApiConfig(updated);
     setScanResult({
       success: true,
-      message: 'Đã chuyển về địa chỉ localhost (127.0.0.1)',
+      message: 'Đã chuyển sang cấu hình localhost máy tính (127.0.0.1:5000)',
       host: 'localhost',
     });
   };
 
+  // Yêu cầu truy cập & Claim Token thiết bị Kiosk
   const handleRequestAccess = async () => {
     setIsRequesting(true);
     try {
-      // Cập nhật cấu hình động trước khi gọi API
       updateApiConfig(config);
 
       const deviceInfo = {
@@ -98,34 +227,37 @@ export default function SettingsModal({ visible, onClose, onSave, onStartRegistr
         ip_address: deviceIp,
         port: 8080,
         location: config.location || 'Khu vực chưa xác định',
-        device_type: 'face'
+        device_type: 'face',
       };
 
       const result = await deviceApi.requestAccess(deviceInfo);
       const deviceStatus = result?.device?.status;
 
       if (deviceStatus === 'approved') {
-        // Device đã được approve — thử claim token ngay
         const deviceId = result?.device?.id;
         if (deviceId) {
           const token = await deviceApi.claimToken(deviceId, deviceInfo.device_name);
           if (token) {
+            setHasToken(true);
             await reconnectSocketWithToken(config.adminUrl);
-            alert('Thiết bị đã được xác thực thành công! Ứng dụng sẵn sàng sử dụng.');
+            alert('🎉 Thiết bị đã được xác thực thành công! Kiosk sẵn sàng điểm danh.');
             return;
           }
         }
-        alert('Thiết bị đã được duyệt nhưng thiếu thông tin claim cũ. Trong Admin Portal, hãy Revoke thiết bị; sau đó bấm Yêu cầu truy cập trên kiosk và phê duyệt yêu cầu mới.');
+        alert(
+          'Thiết bị đã được duyệt nhưng thiếu thông tin claim cũ. Trong Admin Portal, hãy bấm "Revoke" thiết bị; sau đó bấm lại nút này để gửi yêu cầu mới.'
+        );
       } else if (deviceStatus === 'pending') {
-        alert(`✅ Yêu cầu đã gửi!
+        alert(`✅ Yêu cầu kết nối đã được gửi tới Server!
 
-Thiết bị đang chờ phê duyệt. Vui lòng:
-1. Mở Admin Portal (http://localhost:3000)
-2. Vào Quản lý Thiết bị
-3. Phê duyệt thiết bị "${deviceInfo.device_name}"
-4. Quay lại đây và bấm "XÁC THỰC THIẾT BỊ" lần nữa`);
+Trạng thái: ĐANG CHỜ PHÊ DUYỆT (PENDING)
+Các bước tiếp theo:
+1. Mở Admin Portal (http://localhost:3000 hoặc trên máy tính quản trị)
+2. Vào mục "Quản lý Thiết bị" (Devices)
+3. Tìm thiết bị "${deviceInfo.device_name}" và bấm "Phê duyệt" (Approve)
+4. Quay lại đây bấm nút "XÁC THỰC THIẾT BỊ" lần nữa để kích hoạt.`);
       } else {
-        alert(result.message || 'Yêu cầu đã được gửi thành công!');
+        alert(result.message || 'Yêu cầu kết nối đã được gửi thành công!');
       }
     } catch (error) {
       alert('Lỗi kết nối: ' + (error.message || 'Không thể kết nối tới Admin Portal'));
@@ -135,230 +267,459 @@ Thiết bị đang chờ phê duyệt. Vui lòng:
   };
 
   return (
-    <Modal
-      animationType="slide"
-      transparent={true}
-      visible={visible}
-      onRequestClose={onClose}
-    >
+    <Modal animationType="slide" transparent={true} visible={visible} onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <View style={styles.modalContent}>
-          {/* Header */}
+          {/* Header Modal */}
           <View style={styles.header}>
             <View style={styles.headerTitle}>
-              <Settings color={Theme.colors.cyan.dim} size={24} />
-              <Text style={styles.headerText}>CẤU HÌNH HỆ THỐNG</Text>
+              <View style={styles.headerIconBadge}>
+                <Settings color="#38BDF8" size={20} />
+              </View>
+              <View>
+                <Text style={styles.headerText}>CẤU HÌNH & KẾT NỐI KIOSK</Text>
+                <Text style={styles.headerSubtext}>Thiết lập máy chủ và định danh thiết bị</Text>
+              </View>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <X color={Theme.colors.onSurfaceVariant} size={24} />
+              <X color={Theme.colors.onSurfaceVariant} size={22} />
             </TouchableOpacity>
           </View>
 
-          <ScrollView contentContainerStyle={styles.scrollContent}>
-            {/* Section: Auto-Discovery */}
-            <View style={[styles.section, styles.highlightSection]}>
+          {/* Device & Network Status Bar */}
+          <View style={styles.deviceStatusBar}>
+            <View style={styles.statusCol}>
+              <Text style={styles.statusLabel}>THIẾT BỊ NÀY</Text>
+              <Text style={styles.statusValue}>
+                {Platform.OS === 'android' ? 'Android Terminal' : Platform.OS === 'ios' ? 'iOS Device' : 'Kiosk Web'}
+              </Text>
+            </View>
+            <View style={styles.statusDivider} />
+            <View style={styles.statusCol}>
+              <Text style={styles.statusLabel}>IP CỤC BỘ</Text>
+              <Text style={styles.statusValue}>{deviceIp || 'Đang nhận IP...'}</Text>
+            </View>
+            <View style={styles.statusDivider} />
+            <View style={styles.statusCol}>
+              <Text style={styles.statusLabel}>XÁC THỰC ADMIN</Text>
+              <View style={styles.tokenStatusBadge}>
+                <View
+                  style={[
+                    styles.tokenStatusDot,
+                    { backgroundColor: hasToken ? '#10B981' : '#F59E0B' },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.tokenStatusText,
+                    { color: hasToken ? '#10B981' : '#F59E0B' },
+                  ]}
+                >
+                  {hasToken ? 'ĐÃ CẤP QUYỀN' : 'CHỜ DUYỆT'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            {/* ── MỤC 1: DÒ TÌM MÁY CHỦ TỰ ĐỘNG (TOÀN BỘ MẠNG LAN / WI-FI) ── */}
+            <View style={[styles.section, styles.primaryDiscoveryCard]}>
               <View style={styles.sectionHeader}>
-                <Wifi color={Theme.colors.cyan.dim} size={18} />
-                <Text style={[styles.sectionTitle, { color: Theme.colors.cyan.dim }]}>TỰ ĐỘNG TÌM KIẾM IP MÁY CHỦ</Text>
+                <Wifi color="#38BDF8" size={18} />
+                <Text style={[styles.sectionTitle, { color: '#38BDF8' }]}>
+                  DÒ TÌM MÁY CHỦ TỰ ĐỘNG (TOÀN BỘ MẠNG LAN)
+                </Text>
               </View>
 
-              <Text style={styles.description}>
-                Tự động quét mạng nội bộ (LAN / Wi-Fi) để dò tìm địa chỉ IP máy chủ Backend & Admin đang hoạt động và tự động điền vào cấu hình.
+              <Text style={styles.sectionDescription}>
+                Áp dụng cho mọi thiết bị vật lý (máy tính bảng, điện thoại, máy kiosk gắn tường). Tự động quét dải mạng Wi-Fi để nhận diện máy chủ Admin mà không cần nhập thủ công.
               </Text>
 
-              <View style={styles.buttonRow}>
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.scanBtn, { opacity: isScanning ? 0.7 : 1 }]}
-                  onPress={handleAutoDiscover}
-                  disabled={isScanning}
-                >
-                  {isScanning ? (
-                    <ActivityIndicator color={Theme.colors.background} size="small" />
-                  ) : (
-                    <Sparkles color={Theme.colors.background} size={18} />
-                  )}
-                  <Text style={styles.scanBtnText}>
-                    {isScanning ? 'ĐANG QUÉT MẠNG...' : 'DÒ TÌM & TỰ ĐIỀN IP'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.localBtn]}
-                  onPress={handleUseLocalhost}
-                  disabled={isScanning}
-                >
-                  <Text style={styles.localBtnText}>DÙNG LOCALHOST</Text>
-                </TouchableOpacity>
-              </View>
+              {/* Nút hành động chính: Dò tìm toàn mạng */}
+              <TouchableOpacity
+                style={[styles.bigScanButton, { opacity: isScanning ? 0.75 : 1 }]}
+                onPress={handleAutoDiscover}
+                disabled={isScanning}
+                activeOpacity={0.85}
+              >
+                {isScanning ? (
+                  <ActivityIndicator color="#0A0A0F" size="small" />
+                ) : (
+                  <Sparkles color="#0A0A0F" size={20} />
+                )}
+                <Text style={styles.bigScanButtonText}>
+                  {isScanning ? 'ĐANG DÒ TÌM MÁY CHỦ TRONG MẠNG...' : 'DÒ TÌM & KẾT NỐI TỰ ĐỘNG (LAN / WI-FI)'}
+                </Text>
+              </TouchableOpacity>
 
               {/* Tiến trình quét */}
               {isScanning && scanProgress ? (
-                <View style={styles.progressBox}>
-                  <ActivityIndicator color={Theme.colors.cyan.dim} size="small" />
-                  <Text style={styles.progressText}>{scanProgress}</Text>
+                <View style={styles.progressContainer}>
+                  <ActivityIndicator color="#38BDF8" size="small" />
+                  <Text style={styles.progressLabel}>{scanProgress}</Text>
                 </View>
               ) : null}
 
               {/* Kết quả quét */}
               {scanResult ? (
-                <View style={[styles.resultBox, scanResult.success ? styles.resultSuccess : styles.resultError]}>
+                <View
+                  style={[
+                    styles.resultContainer,
+                    scanResult.success ? styles.resultSuccess : styles.resultError,
+                  ]}
+                >
                   {scanResult.success ? (
-                    <CheckCircle2 color={Theme.colors.green.container} size={18} />
+                    <CheckCircle2 color="#10B981" size={18} />
                   ) : (
-                    <AlertCircle color="#ff5252" size={18} />
+                    <AlertCircle color="#EF4444" size={18} />
                   )}
-                  <Text style={[styles.resultText, { color: scanResult.success ? Theme.colors.green.container : '#ff5252' }]}>
+                  <Text
+                    style={[
+                      styles.resultLabel,
+                      { color: scanResult.success ? '#10B981' : '#EF4444' },
+                    ]}
+                  >
                     {scanResult.message}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Nhóm phím tắt kiểm thử / Nhà phát triển (chỉ hiển thị khi debug/development) */}
+              {!isProduction && (
+                <View style={styles.debugPresetWrapper}>
+                  <Text style={styles.debugPresetTitle}>PHÍM TẮT THỬ NGHIỆM / DEBUG:</Text>
+                  <View style={styles.presetRow}>
+                    <TouchableOpacity
+                      style={styles.presetButton}
+                      onPress={handleUseAndroidEmulator}
+                      disabled={isScanning}
+                    >
+                      <Smartphone color={Theme.colors.onSurfaceVariant} size={14} />
+                      <Text style={styles.presetButtonText}>Máy ảo Android (10.0.2.2)</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.presetButton}
+                      onPress={handleUseLocalhost}
+                      disabled={isScanning}
+                    >
+                      <Globe color={Theme.colors.onSurfaceVariant} size={14} />
+                      <Text style={styles.presetButtonText}>Localhost PC (127.0.0.1)</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {/* ── MỤC 2: THIẾT LẬP KẾT NỐI SERVER & PING ── */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Server color="#38BDF8" size={18} />
+                <Text style={styles.sectionTitle}>ĐỊA CHỈ MÁY CHỦ (ADMIN SERVER)</Text>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>SERVER URL (PORT 5000 HOẶC PORT 80)</Text>
+                <View style={styles.inputWithActionRow}>
+                  <TextInput
+                    style={[styles.input, { flex: 1 }]}
+                    value={config.adminUrl}
+                    onChangeText={(text) => setConfig({ ...config, adminUrl: text })}
+                    placeholder="http://192.168.1.x:5000"
+                    placeholderTextColor="#4A4A5F"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <TouchableOpacity
+                    style={[styles.pingButton, { opacity: isTestingPing ? 0.6 : 1 }]}
+                    onPress={handleTestConnection}
+                    disabled={isTestingPing}
+                  >
+                    {isTestingPing ? (
+                      <ActivityIndicator color="#0A0A0F" size="small" />
+                    ) : (
+                      <RefreshCw color="#0A0A0F" size={14} />
+                    )}
+                    <Text style={styles.pingButtonText}>KIỂM TRA</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Thông báo Ping Result */}
+              {pingResult ? (
+                <View
+                  style={[
+                    styles.resultContainer,
+                    pingResult.success ? styles.resultSuccess : styles.resultError,
+                  ]}
+                >
+                  {pingResult.success ? (
+                    <CheckCircle2 color="#10B981" size={16} />
+                  ) : (
+                    <AlertCircle color="#EF4444" size={16} />
+                  )}
+                  <Text
+                    style={[
+                      styles.resultLabel,
+                      { color: pingResult.success ? '#10B981' : '#EF4444', fontSize: 12 },
+                    ]}
+                  >
+                    {pingResult.message}
                   </Text>
                 </View>
               ) : null}
             </View>
 
-            {/* Section: Connection */}
+            {/* ── MỤC 3: ĐỊNH DANH & XÁC THỰC THIẾT BỊ ── */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <Server color={Theme.colors.cyan.container} size={18} />
-                <Text style={styles.sectionTitle}>KẾT NỐI ADMIN (PORT 5000)</Text>
+                <ShieldCheck color="#10B981" size={18} />
+                <Text style={[styles.sectionTitle, { color: '#10B981' }]}>
+                  ĐỊNH DANH & XÁC THỰC KIOSK
+                </Text>
               </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>SERVER URL</Text>
-                <TextInput
-                  style={styles.input}
-                  value={config.adminUrl}
-                  onChangeText={(text) => setConfig({ ...config, adminUrl: text })}
-                  placeholder="http://192.168.1.x:5000"
-                  placeholderTextColor="#4A4A5F"
-                />
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>MÃ KIOSK (TERMINAL ID)</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={config.terminalId}
+                    onChangeText={(text) => setConfig({ ...config, terminalId: text })}
+                    placeholder="CAM-042"
+                    placeholderTextColor="#4A4A5F"
+                  />
+                </View>
+
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.inputLabel}>VỊ TRÍ LẮP ĐẶT</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={config.location || ''}
+                    onChangeText={(text) => setConfig({ ...config, location: text })}
+                    placeholder="Cổng 1, Sảnh chính..."
+                    placeholderTextColor="#4A4A5F"
+                  />
+                </View>
               </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>TERMINAL ID</Text>
-                <TextInput
-                  style={styles.input}
-                  value={config.terminalId}
-                  onChangeText={(text) => setConfig({ ...config, terminalId: text })}
-                  placeholder="CAM-XXX"
-                  placeholderTextColor="#4A4A5F"
-                />
-              </View>
-            </View>
-
-            {/* Section: AI Service */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Cpu color={Theme.colors.cyan.container} size={18} />
-                <Text style={styles.sectionTitle}>AI SERVICE (PORT 8000)</Text>
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>AI ENDPOINT</Text>
-                <TextInput
-                  style={styles.input}
-                  value={config.aiServiceUrl}
-                  onChangeText={(text) => setConfig({ ...config, aiServiceUrl: text })}
-                  placeholder="http://192.168.1.x:8000"
-                  placeholderTextColor="#4A4A5F"
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>AI API KEY</Text>
-                <TextInput
-                  style={styles.input}
-                  value={config.aiApiKey || ''}
-                  onChangeText={(text) => setConfig({ ...config, aiApiKey: text })}
-                  placeholder="optional"
-                  placeholderTextColor="#4A4A5F"
-                  secureTextEntry
-                />
-              </View>
-            </View>
-
-            {/* Section: Attendance Service */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Activity color={Theme.colors.cyan.container} size={18} />
-                <Text style={styles.sectionTitle}>ATTENDANCE SERVICE (PORT 5001)</Text>
-              </View>
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>ATTENDANCE ENDPOINT</Text>
-                <TextInput
-                  style={styles.input}
-                  value={config.attendanceUrl}
-                  onChangeText={(text) => setConfig({ ...config, attendanceUrl: text })}
-                  placeholder="http://192.168.1.x:5001/api"
-                  placeholderTextColor="#4A4A5F"
-                />
-              </View>
-            </View>
-
-            {/* Section: Face Registration */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Fingerprint color={Theme.colors.green.container} size={18} />
-                <Text style={styles.sectionTitle}>ĐĂNG KÝ BIOMETRIC</Text>
-              </View>
-
-              <Text style={styles.description}>
-                Bắt đầu quy trình lấy mẫu khuôn mặt để thêm nhân viên mới vào hệ thống.
+              <Text style={styles.sectionDescription}>
+                Gửi định danh an toàn đến Admin Portal để được phê duyệt truy cập vào hệ thống chấm công.
               </Text>
 
-              <TouchableOpacity style={styles.actionBtn} onPress={() => onStartRegistration(config)}>
-                <Fingerprint color={Theme.colors.background} size={20} />
-                <Text style={styles.actionBtnText}>BẮT ĐẦU ĐĂNG KÝ</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Section: Device Authentication */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <ShieldCheck color={Theme.colors.cyan.dim} size={18} />
-                <Text style={styles.sectionTitle}>XÁC THỰC THIẾT BỊ</Text>
-              </View>
-              <Text style={styles.description}>
-                Gửi mã định danh thiết bị này tới Admin Portal để được cấp quyền truy cập hệ thống.
-              </Text>
-              <TouchableOpacity 
-                style={[styles.actionBtn, { backgroundColor: Theme.colors.cyan.dim, opacity: isRequesting ? 0.6 : 1 }]} 
+              {/* Nút yêu cầu truy cập & nhận Token */}
+              <TouchableOpacity
+                style={[
+                  styles.authActionButton,
+                  hasToken && styles.authActionButtonSuccess,
+                  { opacity: isRequesting ? 0.6 : 1 },
+                ]}
                 onPress={handleRequestAccess}
                 disabled={isRequesting}
+                activeOpacity={0.85}
               >
                 {isRequesting ? (
-                  <RefreshCw color={Theme.colors.background} size={20} />
+                  <ActivityIndicator color="#0A0A0F" size="small" />
+                ) : hasToken ? (
+                  <Check color="#0A0A0F" size={18} strokeWidth={3} />
                 ) : (
-                  <ShieldCheck color={Theme.colors.background} size={20} />
+                  <ShieldCheck color="#0A0A0F" size={18} />
                 )}
-                <Text style={styles.actionBtnText}>
-                  {isRequesting ? 'ĐANG GỬI...' : 'GỬI YÊU CẦU KẾT NỐI'}
+                <Text style={styles.authActionButtonText}>
+                  {isRequesting
+                    ? 'ĐANG GỬI XÁC THỰC...'
+                    : hasToken
+                    ? 'THIẾT BỊ ĐÃ XÁC THỰC (BẤM ĐỂ LẤY LẠI TOKEN)'
+                    : 'GỬI YÊU CẦU & XÁC THỰC KIOSK'}
                 </Text>
               </TouchableOpacity>
             </View>
 
-            {/* Section: Admin Console */}
+            {/* ── MỤC 4: CẤU HÌNH CAMERA ĐIỂM DANH ── */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <LayoutGrid color={Theme.colors.cyan.dim} size={18} />
-                <Text style={styles.sectionTitle}>QUẢN TRỊ VIÊN</Text>
+                <Camera color="#38BDF8" size={18} />
+                <Text style={styles.sectionTitle}>CAMERA ĐIỂM DANH</Text>
               </View>
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#131318', borderWidth: 1, borderColor: Theme.colors.cyan.dim }]} onPress={onOpenAdmin}>
-                <Radio color={Theme.colors.cyan.dim} size={20} />
-                <Text style={[styles.actionBtnText, { color: Theme.colors.cyan.dim }]}>MỞ BẢNG ĐIỀU KHIỂN TRUNG TÂM</Text>
+
+              <Text style={styles.sectionDescription}>
+                Chọn camera trước (selfie) hoặc camera sau phù hợp với vị trí và hướng lắp đặt máy Kiosk.
+              </Text>
+
+              <View style={styles.cameraSwitchRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.cameraSwitchOption,
+                    config.cameraFacing !== 'back' && styles.cameraSwitchActive,
+                  ]}
+                  onPress={() => setConfig({ ...config, cameraFacing: 'front' })}
+                >
+                  <Text
+                    style={[
+                      styles.cameraSwitchText,
+                      config.cameraFacing !== 'back' && styles.cameraSwitchTextActive,
+                    ]}
+                  >
+                    CAMERA TRƯỚC (SELFIE)
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.cameraSwitchOption,
+                    config.cameraFacing === 'back' && styles.cameraSwitchActive,
+                  ]}
+                  onPress={() => setConfig({ ...config, cameraFacing: 'back' })}
+                >
+                  <Text
+                    style={[
+                      styles.cameraSwitchText,
+                      config.cameraFacing === 'back' && styles.cameraSwitchTextActive,
+                    ]}
+                  >
+                    CAMERA SAU
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* ── MỤC 4.2: CHẾ ĐỘ STREAM VIDEO (GIÁM SÁT TỪ XA) ── */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Camera color="#06B6D4" size={18} />
+                <Text style={styles.sectionTitle}>CHẾ ĐỘ STREAM GIÁM SÁT TỪ XA</Text>
+              </View>
+              <Text style={styles.sectionDescription}>
+                Kiểm soát truyền luồng hình ảnh về Admin Portal. Mặc định "Tự động" giúp màn hình Kiosk mượt mà, hoàn toàn không bị chớp nháy.
+              </Text>
+              <View style={styles.cameraSwitchContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.cameraSwitchOption,
+                    (config.streamMode || 'auto') === 'auto' && styles.cameraSwitchActive,
+                  ]}
+                  onPress={() => setConfig({ ...config, streamMode: 'auto' })}
+                >
+                  <Text
+                    style={[
+                      styles.cameraSwitchText,
+                      (config.streamMode || 'auto') === 'auto' && styles.cameraSwitchTextActive,
+                    ]}
+                  >
+                    TỰ ĐỘNG (KHI ADMIN XEM)
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.cameraSwitchOption,
+                    config.streamMode === 'off' && styles.cameraSwitchActive,
+                  ]}
+                  onPress={() => setConfig({ ...config, streamMode: 'off' })}
+                >
+                  <Text
+                    style={[
+                      styles.cameraSwitchText,
+                      config.streamMode === 'off' && styles.cameraSwitchTextActive,
+                    ]}
+                  >
+                    TẮT HẲN STREAM
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* ── MỤC 5: ĐĂNG KÝ KHUÔN MẶT NHÂN VIÊN MỚI ── */}
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Fingerprint color="#10B981" size={18} />
+                <Text style={[styles.sectionTitle, { color: '#10B981' }]}>
+                  ĐĂNG KÝ SINH TRẮC HỌC (BIOMETRIC)
+                </Text>
+              </View>
+
+              <Text style={styles.sectionDescription}>
+                Chụp ảnh mẫu khuôn mặt để bổ sung dữ liệu sinh trắc học cho nhân viên mới chưa có mặt trong hệ thống.
+              </Text>
+
+              <TouchableOpacity
+                style={styles.enrollButton}
+                onPress={() => onStartRegistration(config)}
+                activeOpacity={0.85}
+              >
+                <Fingerprint color="#0A0A0F" size={20} />
+                <Text style={styles.enrollButtonText}>BẮT ĐẦU ĐĂNG KÝ NHÂN VIÊN MỚI</Text>
               </TouchableOpacity>
             </View>
 
-            {/* System Status Info */}
-            <View style={styles.statusBox}>
-              <Activity color={Theme.colors.cyan.dim} size={16} />
-              <Text style={styles.statusText}>IP Thiết bị: {deviceIp || 'Đang dò mạng'} | Sẵn sàng hoạt động</Text>
+            {/* ── MỤC 6: CẤU HÌNH NÂNG CAO (ADVANCED TOGGLE) ── */}
+            <View style={styles.section}>
+              <TouchableOpacity
+                style={styles.advancedToggleHeader}
+                onPress={() => setShowAdvanced(!showAdvanced)}
+              >
+                <View style={styles.advancedToggleLeft}>
+                  <Sliders color={Theme.colors.onSurfaceVariant} size={16} />
+                  <Text style={styles.advancedToggleTitle}>CẤU HÌNH DỊCH VỤ NÂNG CAO</Text>
+                </View>
+                {showAdvanced ? (
+                  <ChevronUp color={Theme.colors.onSurfaceVariant} size={18} />
+                ) : (
+                  <ChevronDown color={Theme.colors.onSurfaceVariant} size={18} />
+                )}
+              </TouchableOpacity>
+
+              {showAdvanced && (
+                <View style={styles.advancedContent}>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>AI SERVICE URL (PORT 8000)</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={config.aiServiceUrl}
+                      onChangeText={(text) => setConfig({ ...config, aiServiceUrl: text })}
+                      placeholder="http://192.168.1.x:8000"
+                      placeholderTextColor="#4A4A5F"
+                      autoCapitalize="none"
+                    />
+                  </View>
+
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>ATTENDANCE SERVICE URL (PORT 5001)</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={config.attendanceUrl}
+                      onChangeText={(text) => setConfig({ ...config, attendanceUrl: text })}
+                      placeholder="http://192.168.1.x:5001/api"
+                      placeholderTextColor="#4A4A5F"
+                      autoCapitalize="none"
+                    />
+                  </View>
+
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>AI API KEY (NẾU CÓ)</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={config.aiApiKey || ''}
+                      onChangeText={(text) => setConfig({ ...config, aiApiKey: text })}
+                      placeholder="Tùy chọn"
+                      placeholderTextColor="#4A4A5F"
+                      secureTextEntry
+                    />
+                  </View>
+                </View>
+              )}
             </View>
           </ScrollView>
 
           {/* Footer Action */}
           <View style={styles.footer}>
-            <TouchableOpacity style={styles.saveBtn} onPress={() => onSave(config)}>
-              <Save color={Theme.colors.background} size={24} />
-              <Text style={styles.saveBtnText}>LƯU CẤU HÌNH</Text>
+            <TouchableOpacity
+              style={styles.saveBtn}
+              onPress={handleSave}
+              activeOpacity={0.85}
+            >
+              <Save color="#0A0A0F" size={20} />
+              <Text style={styles.saveBtnText}>LƯU CẤU HÌNH & ÁP DỤNG</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -370,206 +731,387 @@ Thiết bị đang chờ phê duyệt. Vui lòng:
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: 'rgba(0, 0, 0, 0.88)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 16,
   },
   modalContent: {
     width: '100%',
-    maxHeight: '90%',
-    backgroundColor: '#0A0A0F',
+    maxWidth: 620,
+    maxHeight: '92%',
+    backgroundColor: '#0A0A12',
     borderWidth: 1,
-    borderColor: Theme.colors.outlineVariant,
-    borderRadius: 2,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+    borderRadius: 8,
+    overflow: 'hidden',
     ...Glows.cyan,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: Theme.colors.outlineVariant,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: '#0F101A',
   },
   headerTitle: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
+  headerIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.3)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   headerText: {
-    color: Theme.colors.cyan.dim,
-    fontSize: 18,
+    color: '#38BDF8',
+    fontSize: 16,
     fontWeight: '900',
-    letterSpacing: 2,
+    letterSpacing: 1.2,
+  },
+  headerSubtext: {
+    color: '#94A3B8',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  closeBtn: {
+    padding: 8,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  deviceStatusBar: {
+    flexDirection: 'row',
+    backgroundColor: '#131422',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusCol: {
+    flex: 1,
+    alignItems: 'flex-start',
+  },
+  statusDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    marginHorizontal: 8,
+  },
+  statusLabel: {
+    fontSize: 9,
+    fontFamily: 'monospace',
+    color: '#64748B',
+    fontWeight: '700',
+    marginBottom: 2,
+    letterSpacing: 0.5,
+  },
+  statusValue: {
+    fontSize: 12,
+    color: '#F1F5F9',
+    fontWeight: '700',
+  },
+  tokenStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tokenStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  tokenStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   scrollContent: {
     padding: 20,
-    gap: 25,
+    gap: 22,
   },
   section: {
-    gap: 15,
+    gap: 12,
   },
-  highlightSection: {
-    backgroundColor: 'rgba(0, 229, 255, 0.04)',
+  primaryDiscoveryCard: {
+    backgroundColor: 'rgba(56, 189, 248, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(0, 229, 255, 0.2)',
-    padding: 15,
-    borderRadius: 4,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+    borderRadius: 8,
+    padding: 16,
+    gap: 14,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderLeftWidth: 3,
-    borderLeftColor: Theme.colors.cyan.container,
-    paddingLeft: 10,
+    paddingLeft: 4,
   },
   sectionTitle: {
-    color: Theme.colors.cyan.container,
-    fontSize: 14,
-    fontWeight: 'bold',
+    color: '#F1F5F9',
+    fontSize: 13,
+    fontWeight: '800',
     letterSpacing: 1,
   },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
+  sectionDescription: {
+    color: '#94A3B8',
+    fontSize: 12,
+    lineHeight: 18,
   },
-  scanBtn: {
-    flex: 2,
-    backgroundColor: Theme.colors.cyan.dim,
+  bigScanButton: {
+    backgroundColor: '#38BDF8',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderRadius: 6,
+    gap: 10,
     ...Glows.cyan,
   },
-  scanBtnText: {
-    color: Theme.colors.background,
+  bigScanButtonText: {
+    color: '#0A0A0F',
     fontWeight: '900',
     fontSize: 13,
-    letterSpacing: 1,
+    letterSpacing: 0.8,
   },
-  localBtn: {
-    flex: 1,
-    backgroundColor: '#1E1E2A',
-    borderWidth: 1,
-    borderColor: Theme.colors.outlineVariant,
-  },
-  localBtnText: {
-    color: Theme.colors.onSurfaceVariant,
-    fontWeight: '700',
-    fontSize: 11,
-    letterSpacing: 0.5,
-  },
-  progressBox: {
+  progressContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#14141F',
+    backgroundColor: '#101426',
     padding: 10,
-    borderRadius: 4,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(0, 229, 255, 0.3)',
+    borderColor: 'rgba(56, 189, 248, 0.3)',
   },
-  progressText: {
-    color: Theme.colors.cyan.dim,
+  progressLabel: {
+    color: '#38BDF8',
     fontSize: 12,
     fontFamily: 'monospace',
+    flex: 1,
   },
-  resultBox: {
+  resultContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     padding: 12,
-    borderRadius: 4,
+    borderRadius: 6,
     borderWidth: 1,
   },
   resultSuccess: {
-    backgroundColor: 'rgba(0, 230, 118, 0.1)',
-    borderColor: 'rgba(0, 230, 118, 0.3)',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderColor: 'rgba(16, 185, 129, 0.35)',
   },
   resultError: {
-    backgroundColor: 'rgba(255, 82, 82, 0.1)',
-    borderColor: 'rgba(255, 82, 82, 0.3)',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderColor: 'rgba(239, 68, 68, 0.35)',
   },
-  resultText: {
+  resultLabel: {
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
+    lineHeight: 16,
   },
-  inputGroup: {
+  debugPresetWrapper: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    paddingTop: 12,
     gap: 8,
   },
-  inputLabel: {
-    color: Theme.colors.onSurfaceVariant,
+  debugPresetTitle: {
     fontSize: 10,
     fontFamily: 'monospace',
-    fontWeight: 'bold',
+    color: '#64748B',
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  presetButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#151726',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    paddingVertical: 8,
+    borderRadius: 4,
+  },
+  presetButtonText: {
+    color: '#94A3B8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  inputGroup: {
+    gap: 6,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  inputLabel: {
+    color: '#94A3B8',
+    fontSize: 10,
+    fontFamily: 'monospace',
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
   input: {
-    backgroundColor: '#14141F',
+    backgroundColor: '#131422',
     borderWidth: 1,
-    borderColor: Theme.colors.outlineVariant,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 4,
     color: '#FFF',
-    padding: 12,
-    fontSize: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
     fontFamily: 'monospace',
   },
-  description: {
-    color: Theme.colors.onSurfaceVariant,
-    fontSize: 13,
-    lineHeight: 18,
-    opacity: 0.8,
+  inputWithActionRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
-  actionBtn: {
-    backgroundColor: Theme.colors.green.container,
+  pingButton: {
+    backgroundColor: '#38BDF8',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 14,
-    gap: 10,
-    borderRadius: 2,
-    ...Glows.green,
+    paddingHorizontal: 14,
+    borderRadius: 4,
+    gap: 6,
   },
-  actionBtnText: {
-    color: Theme.colors.background,
-    fontWeight: '900',
-    fontSize: 14,
-    letterSpacing: 1,
+  pingButtonText: {
+    color: '#0A0A0F',
+    fontWeight: '800',
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
-  statusBox: {
+  authActionButton: {
+    backgroundColor: '#F59E0B',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 6,
     gap: 10,
-    backgroundColor: 'rgba(0, 212, 255, 0.05)',
-    padding: 15,
-    borderWidth: 1,
-    borderColor: 'rgba(0, 212, 255, 0.1)',
   },
-  statusText: {
-    color: Theme.colors.cyan.dim,
+  authActionButtonSuccess: {
+    backgroundColor: '#10B981',
+  },
+  authActionButtonText: {
+    color: '#0A0A0F',
+    fontWeight: '900',
+    fontSize: 13,
+    letterSpacing: 0.8,
+  },
+  cameraSwitchRow: {
+    flexDirection: 'row',
+    backgroundColor: '#131422',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    overflow: 'hidden',
+  },
+  cameraSwitchOption: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cameraSwitchActive: {
+    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+  },
+  cameraSwitchText: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  cameraSwitchTextActive: {
+    color: '#38BDF8',
+    fontWeight: '900',
+  },
+  enrollButton: {
+    backgroundColor: '#10B981',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 6,
+    gap: 10,
+  },
+  enrollButtonText: {
+    color: '#0A0A0F',
+    fontWeight: '900',
     fontSize: 12,
-    fontFamily: 'monospace',
+    letterSpacing: 0.8,
+  },
+  advancedToggleHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#131422',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  advancedToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  advancedToggleTitle: {
+    color: '#94A3B8',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  advancedContent: {
+    backgroundColor: '#10111D',
+    padding: 14,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+    gap: 12,
+    marginTop: 6,
   },
   footer: {
-    padding: 20,
+    padding: 16,
     borderTopWidth: 1,
-    borderTopColor: Theme.colors.outlineVariant,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: '#0F101A',
   },
   saveBtn: {
-    backgroundColor: Theme.colors.cyan.dim,
+    backgroundColor: '#38BDF8',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 18,
-    gap: 12,
+    paddingVertical: 14,
+    borderRadius: 6,
+    gap: 10,
     ...Glows.cyan,
   },
   saveBtnText: {
-    color: Theme.colors.background,
+    color: '#0A0A0F',
     fontWeight: '900',
-    fontSize: 16,
-    letterSpacing: 2,
+    fontSize: 14,
+    letterSpacing: 1.5,
   },
-  closeBtn: {
-    padding: 5,
-  }
 });

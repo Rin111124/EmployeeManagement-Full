@@ -11,6 +11,11 @@ const sentry = require('../config/sentry');
 const { metricsMiddleware } = require('../routes/metrics.routes');
 
 function registerExpressMiddleware(app) {
+    // Trust specific reverse proxies (Nginx / Docker internal subnets)
+    // Ensures req.ip reflects real client IP for accurate rate-limiting and audit logging
+    const trustProxyConfig = process.env.TRUST_PROXY || (process.env.NODE_ENV === 'production' ? 'loopback, linklocal, uniquelocal' : 'loopback');
+    app.set('trust proxy', trustProxyConfig);
+
     // Sentry request handler must be first — captures request context for error reporting.
     // No-op when SENTRY_DSN is not set.
     app.use(sentry.requestHandler());

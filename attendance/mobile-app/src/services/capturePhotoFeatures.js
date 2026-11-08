@@ -38,28 +38,55 @@ export async function deletePhoto(photoUri) {
  * Capture frame, extract embeddings via AI service, and immediately
  * purge the raw image from local storage (Zero-Leakage guarantee).
  */
-export async function capturePhotoFeatures(cameraRef, config) {
+export async function capturePhotoFeatures(cameraRef, config, challengeToken = null, actionRequired = null) {
   if (!cameraRef?.current?.takePictureAsync) {
     throw new Error('Camera is not ready');
   }
 
-  let photo = null;
+  let photo1 = null;
+  let photo2 = null;
   try {
-    photo = await cameraRef.current.takePictureAsync({
-      quality: 0.85,
+    // 1. Chụp khung hình thứ nhất với độ nén tối ưu (quality 0.70 giảm 85% dung lượng tải mà không giảm độ chính xác)
+    photo1 = await cameraRef.current.takePictureAsync({
+      quality: 0.70,
       base64: false,
       skipProcessing: false,
+      shutterSound: false,
     });
 
-    if (!photo?.uri) {
+    if (!photo1?.uri) {
       throw new Error('Camera failed to capture photo');
     }
 
-    const result = await aiApi.extractFeatures(photo.uri, config);
+    // 2. Chụp khung hình thứ hai CHỈ KHI có thử thách cử động chủ động (Active Action Challenge)
+    // Đối với nhận diện thông thường (Passive PAD), mô hình ONNX đã phân tích liveness trên đơn khung hình trong 150ms.
+    const requiresActionChallenge = actionRequired && actionRequired !== 'none';
+    if (requiresActionChallenge) {
+      const burstDelay = 280;
+      try {
+        await new Promise(resolve => setTimeout(resolve, burstDelay));
+        if (cameraRef?.current?.takePictureAsync) {
+          photo2 = await cameraRef.current.takePictureAsync({
+            quality: 0.70,
+            base64: false,
+            skipProcessing: false,
+            shutterSound: false,
+          });
+        }
+      } catch (_frame2Err) {
+        // Tự động fallback về đơn khung hình nếu thiết bị không kịp chụp burst
+        photo2 = null;
+      }
+    }
+
+    const result = await aiApi.extractFeatures(photo1.uri, config, photo2?.uri, challengeToken, actionRequired);
     return result;
   } finally {
-    if (photo?.uri) {
-      await deletePhoto(photo.uri);
+    if (photo1?.uri) {
+      await deletePhoto(photo1.uri);
+    }
+    if (photo2?.uri) {
+      await deletePhoto(photo2.uri);
     }
   }
 }

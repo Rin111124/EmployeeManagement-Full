@@ -5,6 +5,7 @@ process.env.CORS_ORIGIN = '*';
 process.env.SYNC_SECRET = 'test-sync-secret-at-least-32-chars';
 process.env.ATTENDANCE_SERVICE_URL = 'http://attendance.test/api';
 process.env.BACKUP_ENCRYPTION_KEY = 'b'.repeat(64);
+process.env.CHATBOT_PROVIDER = 'offline';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -17,6 +18,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 const app = require('../app');
 const env = require('../config/env');
+env.chatbotProvider = 'offline';
 const {
     AuditLog,
     Attendance,
@@ -168,7 +170,7 @@ test('chatbot finds employees without attendance when question uses Vietnamese a
         .expect(200);
 
     assert.equal(response.body.data.intent, 'attendance_stats');
-    assert.equal(response.body.data.provider, 'database');
+    assert.ok(['database', 'offline:database'].includes(response.body.data.provider));
     assert.match(response.body.data.answer, /ABSENT001/);
 });
 
@@ -236,7 +238,7 @@ test('chatbot lists employees assigned to night shift today', async () => {
         .expect(200);
 
     assert.equal(response.body.data.intent, 'attendance_stats');
-    assert.equal(response.body.data.provider, 'database');
+    assert.ok(['database', 'offline:database'].includes(response.body.data.provider));
     assert.match(response.body.data.answer, /NIGHT001/);
     assert.match(response.body.data.answer, /Night Shift/);
 });
@@ -269,7 +271,7 @@ test('chatbot lists employees assigned to day shift today', async () => {
         .expect(200);
 
     assert.equal(response.body.data.intent, 'attendance_stats');
-    assert.equal(response.body.data.provider, 'database');
+    assert.ok(['database', 'offline:database'].includes(response.body.data.provider));
     assert.match(response.body.data.answer, /DAY001/);
     assert.match(response.body.data.answer, /Day Shift/);
     assert.match(response.body.data.answer, /ca ngày/);
@@ -373,7 +375,7 @@ test('approved device with claim code can claim a token', async () => {
 
 test('confirm biometrics stores kiosk embedding in admin database', async () => {
     const employee = await createEmployee('EMP-BIO-001');
-    const embedding = [0.1, 0.2, 0.3, 0.4];
+    const embedding = Array(512).fill(0.1);
 
     await request(app)
         .patch(`/api/v1/employees/${employee._id}/confirm-biometrics`)
@@ -388,7 +390,7 @@ test('confirm biometrics stores kiosk embedding in admin database', async () => 
     const updated = await Employee.findById(employee._id).lean();
     const latestFace = updated.face_data[updated.face_data.length - 1];
     assert.deepEqual(latestFace.embedding, embedding);
-    assert.equal(latestFace.provider, 'kiosk');
+    assert.equal(latestFace.provider, 'insightface');
 });
 
 test('admin device sync pushes employees and face embeddings to attendance service', async () => {
@@ -1025,6 +1027,48 @@ test('signed attendance sync request cannot be replayed with the same signature'
     await signedRequest().expect(200);
     const replay = await signedRequest().expect(409);
     assert.match(replay.body.message, /replay/i);
+});
+
+test('Phase 2: offline attendance sync is flagged as pending_review and can be reviewed by admin', async () => {
+    const offlineEmployee = await createEmployee('EMP-OFF-001');
+
+    const checkInTime = new Date('2026-06-01T01:00:00.000Z');
+    const syncRes = await request(app)
+        .post('/api/v1/attendance/sync-from-device')
+        .set('x-sync-secret', process.env.SYNC_SECRET)
+        .send({
+            employee_id: offlineEmployee._id.toString(),
+            check_in: checkInTime.toISOString(),
+            device_id: 'CAM-OFFLINE-SYNC',
+            is_offline: true,
+            review_status: 'pending',
+            review_reason: 'OFFLINE_SYNC_UNVERIFIED_LIVENESS',
+        })
+        .expect(200);
+
+    assert.equal(syncRes.body.data.review_status, 'pending_review');
+    assert.equal(syncRes.body.data.is_offline, true);
+
+    // Admin lists suspicious attendances
+    const listRes = await request(app)
+        .get('/api/v1/attendance/suspicious')
+        .set(authHeader())
+        .expect(200);
+
+    assert.equal(listRes.body.success, true);
+    assert.ok(listRes.body.data.items.length > 0);
+    const found = listRes.body.data.items.find(i => i._id.toString() === syncRes.body.data._id.toString());
+    assert.ok(found);
+
+    // Admin reviews and approves
+    const reviewRes = await request(app)
+        .patch(`/api/v1/attendance/${syncRes.body.data._id}/review`)
+        .set(authHeader())
+        .send({ decision: 'approved', reason: 'Verified via CCTV backup' })
+        .expect(200);
+
+    assert.equal(reviewRes.body.success, true);
+    assert.equal(reviewRes.body.data.review_status, 'approved');
 });
 
 test('admin can list audit logs', async () => {

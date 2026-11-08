@@ -106,7 +106,10 @@ function buildContractData(contract, company) {
             start_date: contract.start_date,
             end_date: contract.end_date,
             probation_months: contractType === 'probation' ? 2 : 0,
-            working_hours: '08:00 - 17:00',
+            working_hours: contract.working_hours_note 
+                || (contract.default_shift_id?.start_time && contract.default_shift_id?.end_time 
+                    ? `${contract.default_shift_id.start_time} - ${contract.default_shift_id.end_time}${contract.default_shift_id.shift_name ? ` (${contract.default_shift_id.shift_name})` : ''}`
+                    : '08:00 - 17:00'),
             working_days: 'Monday - Friday',
         },
         compensation: {
@@ -139,7 +142,7 @@ function buildContractData(contract, company) {
 }
 
 async function loadContract(id) {
-    const contract = await Contract.findById(id).populate(['employee_id', 'template_id']);
+    const contract = await Contract.findById(id).populate(['employee_id', 'template_id', 'default_shift_id']);
     if (!contract) {
         throw new AppError('Contract not found', 404);
     }
@@ -151,8 +154,8 @@ async function loadContract(id) {
 
 function contractFrameAncestors() {
     if (allowedOrigins === '*') return '*';
-    const origins = allowedOrigins.length ? allowedOrigins.join(' ') : "'self'";
-    return `'self' ${origins}`;
+    const origins = Array.isArray(allowedOrigins) && allowedOrigins.length ? allowedOrigins.join(' ') : '';
+    return `'self' http://localhost:* http://127.0.0.1:* ${origins}`.trim();
 }
 
 const generateContractDocument = asyncHandler(async (req, res) => {
@@ -161,11 +164,21 @@ const generateContractDocument = asyncHandler(async (req, res) => {
     const data = buildContractData(contract, company);
     const markdown = contractGenerator.generateMarkdownContract(data);
 
+    const employeeCode = cleanText(contract.employee_id?.employee_code, 'employee');
+    const safeContractNumber = String(data.metadata?.contract_number || 'HDLD').replace(/[\/\\]/g, '_');
+    const filename = `Contract_${employeeCode}_${safeContractNumber}.md`;
+
+    if (req.query.download === 'true' || req.headers.accept === 'text/markdown') {
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        return res.status(200).send(markdown);
+    }
+
     res.status(200).json({
         success: true,
         data: {
             markdown,
-            filename: `Contract_${cleanText(contract.employee_id.employee_code, 'employee')}_${data.metadata.contract_number}.md`,
+            filename,
         },
     });
 });

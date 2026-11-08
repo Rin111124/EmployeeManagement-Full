@@ -1,9 +1,14 @@
-export const API_BASE =
+const rawBase =
     (import.meta.env.VITE_API_BASE as string) ||
     (import.meta.env.VITE_API_URL as string) ||
     'http://localhost:5000/api/v1';
 
+export const API_BASE = rawBase.endsWith('/api/v1')
+    ? rawBase
+    : rawBase.replace(/\/+$/, '') + '/api/v1';
+
 let refreshPromise: Promise<boolean> | null = null;
+let lastRefreshFailedAt = 0;
 
 async function request(path: string, opts: RequestInit = {}) {
     const url = `${API_BASE}${path}`;
@@ -34,11 +39,19 @@ async function request(path: string, opts: RequestInit = {}) {
     }
 
     const text = await res.text();
-    const data = text ? JSON.parse(text) : null;
+    let data: any = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            data = text;
+        }
+    }
 
     if (!res.ok) {
-        const err: any = new Error((data && data.message) || res.statusText || 'Request failed');
-        err.response = data;
+        const message = (data && typeof data === 'object' && data.message) || (typeof data === 'string' && data) || res.statusText || 'Request failed';
+        const err: any = new Error(message);
+        err.response = typeof data === 'object' ? data : { message: data };
         err.status = res.status;
         throw err;
     }
@@ -47,6 +60,7 @@ async function request(path: string, opts: RequestInit = {}) {
 }
 
 async function tryRefreshToken(): Promise<boolean> {
+    if (Date.now() - lastRefreshFailedAt < 5000) return false;
     if (refreshPromise) return refreshPromise;
 
     refreshPromise = (async () => {
@@ -58,8 +72,13 @@ async function tryRefreshToken(): Promise<boolean> {
                 body: JSON.stringify({}),
             });
 
-            return res.ok;
+            if (!res.ok) {
+                lastRefreshFailedAt = Date.now();
+                return false;
+            }
+            return true;
         } catch {
+            lastRefreshFailedAt = Date.now();
             return false;
         } finally {
             refreshPromise = null;

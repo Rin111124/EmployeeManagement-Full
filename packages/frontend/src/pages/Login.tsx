@@ -183,7 +183,7 @@ export default function Login() {
                       id="username"
                       type="text"
                       required
-                      placeholder="admin"
+                      placeholder={t('auth:username')}
                       className="w-full h-12 pl-12 pr-4 bg-surface/50 border border-outline-variant/30 rounded-xl text-sm font-bold text-primary-container focus:outline-none focus:border-secondary focus:ring-4 focus:ring-secondary/5 transition-all outline-none"
                     />
                   </div>

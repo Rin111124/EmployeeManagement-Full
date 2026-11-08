@@ -57,8 +57,27 @@ if (-not (Test-Path $emulatorPath)) {
         if (-not $avdToStart) {
             Write-Error "Khong tim thay AVD nao trong Android Studio! Hay tao mot may ao trong Device Manager truoc."
         } else {
+            # Auto-patch AVD config to use emulated cameras (avoids convert_to_i420 webcam errors)
+            $avdConfigPath = "$env:USERPROFILE\.android\avd\${avdToStart}.avd\config.ini"
+            if (Test-Path $avdConfigPath) {
+                $configContent = Get-Content $avdConfigPath -Raw
+                $changed = $false
+                if ($configContent -match "hw\.camera\.front=webcam\d+") {
+                    $configContent = $configContent -replace "hw\.camera\.front=webcam\d+", "hw.camera.front=emulated"
+                    $changed = $true
+                }
+                if ($configContent -match "hw\.camera\.back=webcam\d+") {
+                    $configContent = $configContent -replace "hw\.camera\.back=webcam\d+", "hw.camera.back=emulated"
+                    $changed = $true
+                }
+                if ($changed) {
+                    Set-Content $avdConfigPath $configContent -NoNewline
+                    Write-Host " Da cau hinh camera may ao sang 'emulated' de tranh loi convert_to_i420." -ForegroundColor Green
+                }
+            }
+
             Write-Host "Dang khoi dong may ao: $avdToStart..." -ForegroundColor Cyan
-            Start-Process -FilePath $emulatorPath -ArgumentList "-avd", $avdToStart
+            Start-Process -FilePath $emulatorPath -ArgumentList "-avd", $avdToStart, "-camera-back", "emulated", "-camera-front", "emulated"
             
             Write-Host "Dang cho may ao khoi dong (boot completed)..." -ForegroundColor DarkGray
             & adb wait-for-device
@@ -94,14 +113,14 @@ Write-Host ""
 # -----------------------------------------------------------------
 Write-Host "[3/4] Cau hinh ADB reverse port forwarding..." -ForegroundColor Yellow
 
+& adb reverse tcp:8081 tcp:8081 2>$null
+& adb reverse tcp:8082 tcp:8081 2>$null
 & adb reverse tcp:8082 tcp:8082 2>$null
-& adb reverse tcp:8081 tcp:8082 2>$null
 & adb reverse tcp:5000 tcp:5000 2>$null
 & adb reverse tcp:5001 tcp:5001 2>$null
 & adb reverse tcp:8000 tcp:8000 2>$null
-& adb reverse tcp:80 tcp:80 2>$null
 
-Write-Host " Cau noi mang (5000: Admin API, 5001: Attendance, 8000: AI, 8082: Metro) hoan tat!" -ForegroundColor Green
+Write-Host " Cau noi mang (5000: Admin API, 5001: Attendance, 8000: AI, 8081/8082: Metro) hoan tat!" -ForegroundColor Green
 Write-Host ""
 
 # -----------------------------------------------------------------
@@ -116,7 +135,7 @@ if (-not (Test-Path $expoCmd)) {
     npm --prefix attendance/mobile-app install --legacy-peer-deps
 }
 
-$metroListening = Get-NetTCPConnection -LocalPort 8082 -State Listen -ErrorAction SilentlyContinue
+$metroListening = Get-NetTCPConnection -LocalPort 8081, 8082 -State Listen -ErrorAction SilentlyContinue
 $isInstalled = (& adb shell pm list packages com.employeemanagement.kiosk 2>$null) -match "com.employeemanagement.kiosk"
 
 if ($isInstalled) {
@@ -124,11 +143,12 @@ if ($isInstalled) {
     & adb shell am start -n com.employeemanagement.kiosk/.MainActivity | Out-Null
     
     if ($metroListening) {
-        Write-Host " Metro Bundler da dang chay tren port 8082!" -ForegroundColor Green
+        Write-Host " Metro Bundler da dang chay san sang!" -ForegroundColor Green
         Write-Host " Kiosk Cham Cong da san sang tren may ao!" -ForegroundColor Green
     } else {
-        Write-Host "Dang khoi chay Metro Bundler (port 8082)..." -ForegroundColor Cyan
-        npm --prefix attendance/mobile-app run start
+        Write-Host "Dang khoi chay Metro Bundler..." -ForegroundColor Cyan
+        $env:NODE_OPTIONS = "--max-old-space-size=1024"
+        node "$mobileAppDir\node_modules\expo\bin\cli" start "$mobileAppDir" --port 8081
     }
 } else {
     Write-Host "Kiosk app chua cai dat tren may ao. Tien hanh build va cai dat..." -ForegroundColor Yellow

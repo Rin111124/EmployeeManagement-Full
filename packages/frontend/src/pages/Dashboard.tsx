@@ -85,9 +85,9 @@ const AttendanceDonut = ({ present, onLeave, absent, total, loading, t }: any) =
     const presentPct = total > 0 ? Math.round((present / total) * 100) : 0;
 
     return (
-        <div className="relative">
-            <div className="relative h-44">
-                <ResponsiveContainer width="100%" height="100%">
+        <div className="relative w-full min-w-0">
+            <div className="relative h-44 w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={176}>
                     <PieChart>
                         <Pie data={donutData} cx="50%" cy="50%" innerRadius={52} outerRadius={72}
                             paddingAngle={3} dataKey="value" animationDuration={1200}>
@@ -201,7 +201,7 @@ export default function Dashboard() {
             {/* ── Charts Row 1: Attendance Trend + Donut ── */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {/* Attendance Trend */}
-                <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-outline-variant/30 shadow-sm">
+                <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-outline-variant/30 shadow-sm min-w-0">
                     <div className="flex justify-between items-center mb-5">
                         <div>
                             <h2 className="text-base font-extrabold text-primary-container">{t('dashboard:attendance_trend')}</h2>
@@ -209,13 +209,13 @@ export default function Dashboard() {
                         </div>
                         <span className="text-[10px] font-bold text-outline bg-surface px-2.5 py-1 rounded-lg border border-outline-variant/20 uppercase tracking-wider">{t('common:this_week')}</span>
                     </div>
-                    <div className="h-56">
+                    <div className="h-56 w-full min-w-0">
                         {loadingTrend ? (
                             <div className="flex items-center justify-center h-full">
                                 <Loader2 className="animate-spin text-secondary" size={24} />
                             </div>
                         ) : (
-                            <ResponsiveContainer width="100%" height="100%">
+                            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={224}>
                                 <AreaChart data={weeklyTrend} margin={{ top: 4, right: 4, bottom: 0, left: -20 }}>
                                     <defs>
                                         <linearGradient id="gradPresent" x1="0" y1="0" x2="0" y2="1">
@@ -260,7 +260,7 @@ export default function Dashboard() {
             {/* ── Charts Row 2: Payroll Trend + Dept Distribution ── */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 {/* Payroll Trend */}
-                <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-outline-variant/30 shadow-sm">
+                <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-outline-variant/30 shadow-sm min-w-0">
                     <div className="flex justify-between items-start mb-5">
                         <div>
                             <h2 className="text-base font-extrabold text-primary-container">{t('dashboard:payroll_expenses')}</h2>
@@ -275,13 +275,13 @@ export default function Dashboard() {
                             </div>
                         )}
                     </div>
-                    <div className="h-56">
+                    <div className="h-56 w-full min-w-0">
                         {loadingPayroll ? (
                             <div className="flex items-center justify-center h-full">
                                 <Loader2 className="animate-spin text-secondary" size={24} />
                             </div>
                         ) : (
-                            <ResponsiveContainer width="100%" height="100%">
+                            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={224}>
                                 <BarChart data={payrollTrend} margin={{ top: 4, right: 4, bottom: 0, left: -10 }}
                                     barCategoryGap="35%">
                                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />

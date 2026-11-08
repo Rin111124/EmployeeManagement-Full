@@ -76,6 +76,49 @@ async function transition(type, id, status, reviewerId, reviewNote) {
     return Model.findById(document._id).populate(populate);
 }
 
+async function updateOwn(type, id, employeeId, payload) {
+    const { Model, name, populate } = getResource(type);
+    const document = await Model.findById(id);
+
+    if (!document) {
+        throw new AppError(`${name} not found`, 404);
+    }
+
+    if (document.employee_id.toString() !== employeeId.toString()) {
+        throw new AppError(`You do not have permission to update this ${name.toLowerCase()}`, 403);
+    }
+
+    if (document.status !== REQUEST_STATUS.PENDING) {
+        throw new AppError(`Only pending ${name.toLowerCase()} can be updated`, 409);
+    }
+
+    const startDate = payload.start_date || document.start_date;
+    const endDate = payload.end_date || document.end_date;
+
+    // Check overlapping dates excluding this document
+    if (type === 'leave' && startDate && endDate) {
+        const overlapping = await Model.findOne({
+            _id: { $ne: id },
+            employee_id: employeeId,
+            status: { $in: [REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED] },
+            start_date: { $lte: new Date(endDate) },
+            end_date: { $gte: new Date(startDate) },
+        });
+
+        if (overlapping) {
+            throw new AppError(
+                `You already have a ${overlapping.status.toLowerCase()} leave request overlapping with these dates`,
+                409
+            );
+        }
+    }
+
+    Object.assign(document, payload);
+    await document.save();
+
+    return Model.findById(document._id).populate(populate);
+}
+
 async function cancelOwn(type, id, employeeId) {
     const { Model, name, populate } = getResource(type);
     const document = await Model.findById(id);
@@ -104,4 +147,5 @@ module.exports = {
     cancelOwn,
     createOwn,
     transition,
+    updateOwn,
 };

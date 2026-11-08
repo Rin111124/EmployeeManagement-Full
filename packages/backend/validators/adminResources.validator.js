@@ -214,6 +214,8 @@ module.exports = {
         update: contractUpdate,
         listQuery: listQuery({
             employee_id: objectId,
+            status: Joi.string().valid('Draft', 'Pending', 'Approved', 'Signed', 'Terminated'),
+            type: Joi.string().valid('Probation', 'Fixed-term', 'Indefinite', 'Freelance', 'Full-time'),
             from: Joi.date(),
             to: Joi.date(),
         }),
@@ -225,6 +227,7 @@ module.exports = {
             employee_id: objectId,
             month: Joi.number().integer().min(1).max(12),
             year: Joi.number().integer().min(1900),
+            status: Joi.string().valid('Draft', 'Finalized'),
         }),
     },
     asset: {

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StyleSheet, View, StatusBar, Text, TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Camera as CameraIcon, Settings as SettingsIcon } from 'lucide-react-native';
 import { attendanceApi, deviceApi, getDefaultApiConfig, hasConfiguredApiEnv, updateApiConfig, probeHost, discoverServerHost } from '../src/services/api';
 import { initSocket, disconnectSocket, getSocket, reconnectSocketWithToken } from '../src/services/socket';
-import { capturePhotoFeatures } from '../src/services/capturePhotoFeatures';
+import { capturePhotoFeatures, deletePhoto } from '../src/services/capturePhotoFeatures';
 import { offlineQueue } from '../src/services/offlineQueue';
 
 // Import các thành phần
@@ -61,6 +62,7 @@ const mapErrorCode = (message = '') => {
 };
 
 export default function Index() {
+  const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const compactLayout = height < 620 || width > height;
   const cameraRef = useRef(null);
@@ -76,17 +78,46 @@ export default function Index() {
   const [registrationConfig, setRegistrationConfig] = useState(null);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [config, setConfig] = useState(DEFAULT_CONFIG);
+  const [cameraFacing, setCameraFacing] = useState(config.cameraFacing || 'front');
+
+  const toggleCameraFacing = useCallback(() => {
+    setCameraFacing(prev => (prev === 'front' ? 'back' : 'front'));
+    setCameraReady(false);
+    setCameraError(null);
+  }, []);
+
   const currentHost = config.adminUrl.replace(/^https?:\/\//, '').split(':')[0];
   const [systemInfo, setSystemInfo] = useState({ ...SYSTEM_INFO, ip: currentHost });
   const displaySystemInfo = { ...systemInfo, ip: currentHost };
   const [connectionStatus, setConnectionStatus] = useState('connecting'); // 'connected' | 'connecting' | 'disconnected'
+  const [isDeviceAuthorized, setIsDeviceAuthorized] = useState(false);
+  const [isLiveStreamRequested, setIsLiveStreamRequested] = useState(false);
   const isDiscoveringRef = useRef(false); // guard against concurrent discovery runs
+
+  const checkDeviceAuth = useCallback(async () => {
+    try {
+      const token = await deviceApi.getToken();
+      const authorized = Boolean(token);
+      setIsDeviceAuthorized(authorized);
+      if (authorized) {
+        const sock = getSocket();
+        if (!sock || !sock.connected) {
+          reconnectSocketWithToken(config.adminUrl).catch(() => {});
+        }
+      }
+      return authorized;
+    } catch (_e) {
+      setIsDeviceAuthorized(false);
+      return false;
+    }
+  }, [config.adminUrl]);
 
   useEffect(() => {
     if (!permission?.granted || cameraReady || cameraError) return undefined;
     const timeoutId = setTimeout(() => {
-      setCameraError('Camera preview không khởi động sau 12 giây. Hãy kiểm tra quyền camera hoặc thử mở lại.');
-    }, 12000);
+      // Do not kill the camera immediately; provide an actionable error with camera switch options
+      setCameraError('Camera preview mất nhiều thời gian để khởi động. Bạn có thể thử đổi camera trước/sau hoặc kiểm tra quyền.');
+    }, 18000);
     return () => clearTimeout(timeoutId);
   }, [permission?.granted, cameraReady, cameraError]);
 
@@ -130,7 +161,7 @@ export default function Index() {
           if (parsed && typeof parsed === 'object') {
             activeConfig = {
               ...DEFAULT_CONFIG,
-              ...(hasConfiguredApiEnv() ? {} : parsed),
+              ...parsed,
               aiApiKey: '',
             };
           }
@@ -153,6 +184,7 @@ export default function Index() {
           if (isMounted) setConfig(next);
         });
       }
+      if (isMounted) await checkDeviceAuth();
     };
 
     loadSavedConfig();
@@ -195,6 +227,7 @@ export default function Index() {
           if (!isMounted) return;
           debugLog('[SOCKET] Connected to Admin Server');
           setConnectionStatus('connected');
+          checkDeviceAuth();
         };
 
         const onDisconnect = (reason) => {
@@ -208,9 +241,20 @@ export default function Index() {
           setConnectionStatus('disconnected');
         };
 
+        const onStreamRequest = (payload) => {
+          if (!isMounted) return;
+          const targetTerminal = config.terminalId || 'CAM-042';
+          if (!payload?.deviceId || payload.deviceId === targetTerminal || payload.deviceId === 'kiosk:all') {
+            const active = Boolean(payload?.active);
+            debugLog('[STREAM] Live stream request changed:', active);
+            setIsLiveStreamRequested(active);
+          }
+        };
+
         sock.on('connect', onConnect);
         sock.on('disconnect', onDisconnect);
         sock.on('connect_error', onConnectError);
+        sock.on('kiosk:request-stream', onStreamRequest);
 
         if (sock.connected) {
           setConnectionStatus('connected');
@@ -220,6 +264,7 @@ export default function Index() {
           sock.off('connect', onConnect);
           sock.off('disconnect', onDisconnect);
           sock.off('connect_error', onConnectError);
+          sock.off('kiosk:request-stream', onStreamRequest);
         };
       } catch (_err) {
         if (isMounted) setConnectionStatus('disconnected');
@@ -233,7 +278,7 @@ export default function Index() {
       if (cleanupSocket) cleanupSocket();
       disconnectSocket();
     };
-  }, [config.adminUrl]);
+  }, [config.adminUrl, checkDeviceAuth]);
 
   // Heartbeat probe định kỳ kiểm tra backend (mỗi 8 giây)
   // When the current host is dead it automatically re-runs network discovery.
@@ -269,36 +314,110 @@ export default function Index() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.adminUrl, state]);
 
+  // Background live camera streaming to Web HRMS Kiosk Monitor (On-Demand / Controlled)
+  useEffect(() => {
+    // Only capture frames when explicitly requested by an active Admin viewer (or configured to always stream)
+    const isStreamAllowed = config?.streamMode === 'always' || (config?.streamMode !== 'off' && isLiveStreamRequested);
+    if (!isStreamAllowed || !cameraReady || cameraError || state !== TerminalState.IDLE) return;
+
+    let isStreaming = true;
+    let streamTimer = null;
+
+    const streamSnapshot = async () => {
+      if (!isStreaming || !cameraRef.current || state !== TerminalState.IDLE) return;
+      try {
+        if (typeof cameraRef.current.takePictureAsync === 'function') {
+          const photo = await cameraRef.current.takePictureAsync({
+            quality: 0.25,
+            base64: true,
+            skipProcessing: true,
+          });
+
+          if (isStreaming && photo) {
+            const terminalId = config?.terminalId || 'CAM-042';
+            const sock = getSocket();
+            const capturedAt = new Date().toISOString();
+
+            if (sock && sock.connected && photo.base64) {
+              sock.emit('kiosk:stream-frame', {
+                terminalId,
+                image: `data:image/jpeg;base64,${photo.base64}`,
+                capturedAt,
+              });
+              debugLog('[STREAM] Frame emitted via socket for', terminalId);
+              if (photo.uri) {
+                deletePhoto(photo.uri).catch(() => {});
+              }
+            } else if (photo.uri) {
+              try {
+                await deviceApi.uploadStreamFrame({
+                  imageUri: photo.uri,
+                  terminalId,
+                  capturedAt,
+                }, config);
+                debugLog('[STREAM] Frame uploaded via HTTP for', terminalId);
+              } catch (e) {
+                debugLog('[STREAM] HTTP stream error:', e?.message || e);
+              } finally {
+                deletePhoto(photo.uri).catch(() => {});
+              }
+            }
+          }
+        }
+      } catch (streamErr) {
+        debugLog('[STREAM] Snapshot error:', streamErr?.message || streamErr);
+      } finally {
+        if (isStreaming) {
+          streamTimer = setTimeout(streamSnapshot, 3500);
+        }
+      }
+    };
+
+    streamTimer = setTimeout(streamSnapshot, 1500);
+
+    return () => {
+      isStreaming = false;
+      if (streamTimer) clearTimeout(streamTimer);
+    };
+  }, [cameraReady, cameraError, state, config, isLiveStreamRequested]);
+
   // Xử lý thủ công nút kết nối lại khi người dùng bấm vào Header, Badge hoặc Footer
   const handleRetryConnection = async () => {
     setConnectionStatus('connecting');
-    const isLive = await probeHost(config.adminUrl, 1200);
+    try {
+      const isLive = await probeHost(config.adminUrl, 1200);
 
-    if (isLive) {
-      setConnectionStatus('connected');
-      await reconnectSocketWithToken(config.adminUrl);
-      return;
-    }
+      if (isLive) {
+        setConnectionStatus('connected');
+        await reconnectSocketWithToken(config.adminUrl);
+        await checkDeviceAuth();
+        return;
+      }
 
-    // Quét tìm máy chủ trong mạng LAN nếu host cũ không phản hồi
-    const discovered = await discoverServerHost();
-    if (discovered.success && discovered.host) {
-      const nextConfig = {
-        ...config,
-        adminUrl: discovered.adminUrl,
-        aiServiceUrl: discovered.aiServiceUrl,
-        attendanceUrl: discovered.attendanceUrl,
-      };
-      setConfig(nextConfig);
-      setConnectionStatus('connected');
-      await reconnectSocketWithToken(discovered.adminUrl);
-    } else {
+      // Quét tìm máy chủ trong mạng LAN nếu host cũ không phản hồi
+      const discovered = await discoverServerHost();
+      if (discovered && discovered.success && discovered.host) {
+        const nextConfig = {
+          ...config,
+          adminUrl: discovered.adminUrl,
+          aiServiceUrl: discovered.aiServiceUrl,
+          attendanceUrl: discovered.attendanceUrl,
+        };
+        setConfig(nextConfig);
+        setConnectionStatus('connected');
+        await reconnectSocketWithToken(discovered.adminUrl);
+        await checkDeviceAuth();
+      } else {
+        setConnectionStatus('disconnected');
+      }
+    } catch (err) {
+      debugLog('[RETRY] Connection retry error:', err?.message || err);
       setConnectionStatus('disconnected');
     }
   };
 
-  const captureEmbedding = async () => {
-    const result = await capturePhotoFeatures(cameraRef, config);
+  const captureEmbedding = async (challengeToken = null, actionRequired = null) => {
+    const result = await capturePhotoFeatures(cameraRef, config, challengeToken, actionRequired);
     if (!Array.isArray(result?.embedding)) {
       throw new Error('AI service did not return an embedding');
     }
@@ -315,6 +434,11 @@ export default function Index() {
   }, [connectionStatus]);
 
   const startScan = async () => {
+    if (!isDeviceAuthorized) {
+      setIsSettingsVisible(true);
+      return;
+    }
+
     setState(TerminalState.SCANNING);
     setError(null);
     setRecognizedEmployee(null);
@@ -322,12 +446,20 @@ export default function Index() {
 
     let featureResult = null;
     try {
-      featureResult = await captureEmbedding();
+      // Lấy Challenge Token dùng một lần từ server để chống replay attack
+      const challengeRes = await attendanceApi.getChallenge(config.terminalId);
+      const challengeToken = challengeRes?.challenge_token || null;
+      const actionRequired = challengeRes?.action_required || 'none';
+
+      featureResult = await captureEmbedding(challengeToken, actionRequired);
       const embedding = featureResult.embedding;
       const livenessPayload = {
         liveness_score: featureResult.liveness_score,
         is_live: featureResult.is_live,
         ai_attestation: featureResult.ai_attestation,
+        challenge_token: challengeToken,
+        action_required: actionRequired,
+        action_verified: featureResult.action_challenge?.verified ?? true,
       };
 
       try {
@@ -364,8 +496,20 @@ export default function Index() {
         throw apiErr;
       }
     } catch (err) {
-      const message = err?.message || 'Khong nhan dien duoc khuon mat';
-      setError({ code: mapErrorCode(message), message });
+      const isLivenessFailed = err?.response?.data?.code === 'LIVENESS_FAILED' ||
+        err?.response?.data?.code === 'ACTIVE_CHALLENGE_FAILED' ||
+        String(err?.message || '').toLowerCase().includes('spoof attempt') ||
+        String(err?.message || '').toLowerCase().includes('phát hiện giả mạo') ||
+        String(err?.message || '').toLowerCase().includes('active action challenge');
+      const serverDetail = err?.response?.data?.message || err?.message || '';
+      const message = isLivenessFailed
+        ? (serverDetail || 'Phát hiện hình ảnh / màn hình không hợp lệ. Vui lòng đứng trước camera bằng người thật.')
+        : (err?.message || 'Không nhận diện được khuôn mặt');
+      setError({
+        code: isLivenessFailed ? '0x33' : mapErrorCode(message),
+        message,
+        isSpoof: isLivenessFailed
+      });
       setState(TerminalState.FAILURE);
       setSystemInfo(prev => ({ ...prev, status: 'ERROR' }));
     }
@@ -546,8 +690,9 @@ export default function Index() {
       {!cameraError ? (
         <CameraView
           ref={cameraRef}
-          style={[StyleSheet.absoluteFillObject, styles.cameraPreview]}
-          facing="front"
+          style={[StyleSheet.absoluteFillObject, styles.cameraPreview, { width: '100%', height: '100%' }]}
+          facing={cameraFacing}
+          animateShutter={false}
           onCameraReady={() => {
             setCameraReady(true);
             setCameraError(null);
@@ -556,15 +701,22 @@ export default function Index() {
         />
       ) : (
         <View style={styles.cameraError}>
-          <CameraIcon color="#F87171" size={34} />
+          <CameraIcon color="#F87171" size={40} />
           <Text style={styles.cameraErrorTitle}>Không mở được camera</Text>
           <Text style={styles.cameraErrorText}>{cameraError}</Text>
-          <TouchableOpacity onPress={() => {
-            setCameraReady(false);
-            setCameraError(null);
-          }} style={styles.cameraRetryButton}>
-            <Text style={styles.cameraRetryText}>Thử mở lại</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 18, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <TouchableOpacity onPress={() => {
+              setCameraReady(false);
+              setCameraError(null);
+            }} style={styles.cameraRetryButton}>
+              <Text style={styles.cameraRetryText}>Thử mở lại</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={toggleCameraFacing} style={[styles.cameraRetryButton, { backgroundColor: '#0284C7' }]}>
+              <Text style={[styles.cameraRetryText, { color: '#FFF' }]}>
+                Đổi sang {cameraFacing === 'front' ? 'Camera Sau' : 'Camera Trước'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
@@ -572,17 +724,24 @@ export default function Index() {
       <View style={styles.cameraScrim} pointerEvents="none" />
 
       {/* Layer 3 — Main HUD content */}
-      <View style={[styles.main, {
-        paddingTop: compactLayout ? 56 : 85,
-        paddingBottom: compactLayout ? 24 : 48,
-      }]}>
+      <View 
+        style={[styles.main, {
+          width: '100%',
+          height: '100%',
+          paddingTop: Math.max(insets.top + 8, 16) + (compactLayout ? 54 : 68),
+          paddingBottom: Math.max(insets.bottom + 8, 16) + (state === TerminalState.IDLE ? 40 : 16),
+        }]}
+      >
         <View style={styles.hudOverlay}>
           {state === TerminalState.IDLE && (
             <IdleState
               onStartScan={startScan}
               connectionStatus={connectionStatus}
+              isDeviceAuthorized={isDeviceAuthorized}
               serverHost={config.adminUrl.replace(/^https?:\/\//, '').split(':')[0]}
               onRetryConnection={handleRetryConnection}
+              onOpenSettings={() => setIsSettingsVisible(true)}
+              availableHeight={height - Math.max(insets.top + 8, 16) - (compactLayout ? 54 : 64) - Math.max(insets.bottom + 8, 16) - (36)}
             />
           )}
           {state === TerminalState.SCANNING && <ScanningState />}
@@ -631,26 +790,39 @@ export default function Index() {
       <Footer
         info={displaySystemInfo}
         connectionStatus={connectionStatus}
+        isDeviceAuthorized={isDeviceAuthorized}
         onRetryConnection={handleRetryConnection}
+        onOpenSettings={() => setIsSettingsVisible(true)}
+        terminalState={state}
       />
 
       {/* Layer 5 — Floating Header (last = topmost on Android) */}
       <Header
         status={state === TerminalState.SCANNING ? 'SCANNING...' : 'ONLINE'}
         connectionStatus={connectionStatus}
+        isDeviceAuthorized={isDeviceAuthorized}
         onRetryConnection={handleRetryConnection}
         onOpenSettings={() => setIsSettingsVisible(true)}
+        cameraFacing={cameraFacing}
+        onToggleCameraFacing={toggleCameraFacing}
       />
 
       {/* Modals */}
       <SettingsModal
         visible={isSettingsVisible}
-        onClose={() => setIsSettingsVisible(false)}
-        currentConfig={config}
+        onClose={() => {
+          setIsSettingsVisible(false);
+          checkDeviceAuth();
+        }}
+        currentConfig={{ ...config, cameraFacing }}
         onStartRegistration={handleStartRegistration}
         onSave={(newConfig) => {
           setConfig(newConfig);
+          if (newConfig?.cameraFacing) {
+            setCameraFacing(newConfig.cameraFacing);
+          }
           setIsSettingsVisible(false);
+          checkDeviceAuth();
         }}
       />
 
@@ -811,17 +983,24 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   main: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     zIndex: 10,
     elevation: 12,
   },
   hudOverlay: {
     flex: 1,
     width: '100%',
+    height: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
   approvalCard: {
     width: '85%',
