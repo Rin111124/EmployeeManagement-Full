@@ -17,7 +17,7 @@
     "test:attendance-service": "npm --prefix attendance/attendance-service test",
     "test:backup": "node scripts/backup/backup-key.test.mjs",
     "test:contracts": "node --test scripts/contracts/api-contracts.test.mjs",
-    "test:attendance-sync": "node --test scripts/contracts/attendance-sync.test.mjs scripts/contracts/attendance-throttle.test.mjs",
+    "test:attendance-sync": "node --test --test-concurrency=1 scripts/contracts/attendance-sync.test.mjs scripts/contracts/attendance-throttle.test.mjs",
     "test:mobile": "npm --prefix attendance/mobile-app test && npm --prefix attendance/employee-mobile-app test",
     "test:benchmark": "node scripts/benchmark/load-benchmark.mjs",
     "test:ollama": "node scripts/benchmark/ollama.mjs",
