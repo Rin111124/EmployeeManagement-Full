@@ -57,7 +57,7 @@ function startPayrollWorker() {
                 const employeeId = employeeIds[i];
                 try {
                     const payroll = await payrollService.generatePayroll(
-                        { employee_id: employeeId, month, year, finalize, deduction },
+                        { employee_id: employeeId, month, year, finalize, deduction, include_statutory_deductions: job.data.include_statutory_deductions },
                         actorId,
                     );
                     results.push({ employeeId, success: true, payroll: payroll?._id });

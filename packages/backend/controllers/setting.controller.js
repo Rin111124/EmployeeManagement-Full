@@ -1,5 +1,6 @@
 const models = require('../models');
 const { Setting } = models;
+const guard = require('../services/periodGuard');
 const AppError = require('../utils/AppError');
 const { deriveBackupKey, encryptBackup, decryptBackup } = require('../utils/backupCrypto');
 
@@ -14,6 +15,8 @@ const BACKUP_MODELS = [
     'Contract',
     'ContractTemplate',
     'Payroll',
+    'PayrollAdjustment',
+    'AttendanceDispute',
     'LeaveRequest',
     'User',
     'Asset',
@@ -104,13 +107,34 @@ async function updateTimeConfig(req, res, next) {
         const payload = req.body;
         // payload expects: { nightStartHour, nightEndHour, standardHoursPerDay, dayBreakMins, nightBreakMins, minWorkMinsForBreak }
         
-        const setting = await Setting.findOneAndUpdate(
+        const setting = await guard.withLocks([guard.CATALOG], () => Setting.findOneAndUpdate(
             { key: 'time_config' },
             { 
                 value: payload,
                 description: 'Payroll Engine and Attendance configuration for work/break times'
             },
             { returnDocument: 'after', upsert: true }
+        ));
+
+        res.status(200).json({ success: true, data: setting.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function updateCompanyInfo(req, res, next) {
+    try {
+        const payload = req.body || {};
+        const current = await Setting.findOne({ key: 'company_info' });
+        const setting = await Setting.findOneAndUpdate(
+            { key: 'company_info' },
+            {
+                $set: {
+                    value: { ...(current?.value || {}), ...payload },
+                    description: 'Company information used in generated contracts',
+                },
+            },
+            { returnDocument: 'after', upsert: true, runValidators: true }
         );
 
         res.status(200).json({ success: true, data: setting.value });
@@ -225,6 +249,7 @@ module.exports = {
     getSettings,
     getSettingByKey,
     updateTimeConfig,
+    updateCompanyInfo,
     downloadBackup,
     restoreBackup
 };

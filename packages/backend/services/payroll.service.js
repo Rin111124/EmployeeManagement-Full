@@ -1,15 +1,20 @@
 const {
     Attendance,
+    AttendanceDispute,
     Contract,
     Employee,
+    LeaveRequest,
     Overtime,
     Payroll,
     Setting,
     ShiftAssignment,
 } = require('../models');
+const guard = require('./periodGuard');
+const { createHash } = require('node:crypto');
 const { REQUEST_STATUS } = require('../constants/workflow');
 const AppError = require('../utils/AppError');
 const { monthRange } = require('../utils/date');
+const { payableOvertimes } = require('../utils/overtime');
 const holidayService = require('./holiday.service');
 const { calculateStatutoryInsurance, calculatePersonalIncomeTax } = require('./taxAndInsurance.service');
 const { decryptJSON, decrypt } = require('../utils/cryptoVault');
@@ -24,114 +29,98 @@ function workDateKey(value) {
     return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
-async function generatePayroll(payload, actorId) {
-    const {
-        employee_id,
-        month,
-        year,
-        deduction = 0,
-        standard_month_hours = DEFAULT_STANDARD_MONTH_HOURS,
-        overtime_rate = DEFAULT_OVERTIME_RATE,
-        finalize = false,
-        engineConfig = {},
-    } = payload;
-
-    const employee = await Employee.findById(employee_id).select('+bank_accounts.account_number_ciphertext');
-    if (!employee) {
-        throw new AppError('Employee not found', 404);
+async function ensureAttendanceReady(employee_id, start, end, calculatedAt) {
+    const conflicts = [
+        { review_status: { $nin: ['approved', 'verified', 'rejected'] } },
+        { status: { $ne: 'CheckedOut' }, review_status: { $ne: 'rejected' } },
+    ];
+    if (await AttendanceDispute.exists({ employee_id, status: 'Pending', work_date: { $gte: start, $lte: end } })) {
+        throw new AppError('Resolve pending attendance disputes before finalizing payroll', 409);
     }
+    if (calculatedAt) conflicts.push({ updatedAt: { $gt: calculatedAt } });
+    if (await Attendance.exists({ employee_id, work_date: { $gte: start, $lte: end }, $or: conflicts })) {
+        throw new AppError('Review incomplete or changed attendance and regenerate payroll before finalizing', 409);
+    }
+}
 
+function annualLeaveHours(leaves, coverage, holidays, shifts, worked, restDays) {
+    const credits = new Map();
+    for (const leave of leaves) {
+        let remaining = leave.total_days;
+        const last = Math.min(coverage.effective_end.getTime(), startOfDate(leave.end_date).getTime());
+        // Consume the approved duration once across months, including half days.
+        for (let time = startOfDate(leave.start_date).getTime(); time <= last && remaining > 0; time += 86400000) {
+            const date = new Date(time);
+            const key = workDateKey(date);
+            const shift = shifts[key];
+            if (holidays.has(key) || (!shift && restDays.includes(date.getUTCDay()))) continue;
+            const fraction = Math.min(1, remaining);
+            remaining -= fraction;
+            if (date < coverage.effective_start) continue;
+            const standard = shift?.standard_hours || 8;
+            const available = Math.max(0, standard - (worked[key]?.worked_hours || 0));
+            credits.set(key, Math.min(available, (credits.get(key) || 0) + fraction * standard));
+        }
+    }
+    return roundMoney([...credits.values()].reduce((total, hours) => total + hours, 0));
+}
+
+async function loadInputs(employee_id, start, end) {
+    const day = { employee_id, work_date: { $gte: start, $lte: end } };
+    const range = { employee_id, start_date: { $lte: end }, end_date: { $gte: start } };
+    const [employee, contracts, timeConfig, attendance, approvedOvertimes, assignments, holidayDates, leaves] = await Promise.all([
+        Employee.findById(employee_id).select('full_name dependents_count bank_accounts.bank_name bank_accounts.is_primary bank_accounts.account_holder_name bank_accounts.account_number +bank_accounts.account_number_ciphertext').lean(),
+        Contract.find({ employee_id, status: { $in: PAYROLL_CONTRACT_STATUSES }, start_date: { $lte: end },
+            $or: [{ end_date: null }, { end_date: { $gte: start } }] }).sort({ start_date: 1, _id: 1 }).lean(),
+        Setting.findOne({ key: 'time_config' }).lean(),
+        Attendance.find(day).sort({ _id: 1 }).lean(),
+        Overtime.find({ ...day, status: REQUEST_STATUS.APPROVED }).sort({ _id: 1 }).lean(),
+        ShiftAssignment.find(day).populate('shift_id').sort({ _id: 1 }).lean(),
+        holidayService.getHolidayDatesInRange(start, end),
+        LeaveRequest.find({ ...range, status: REQUEST_STATUS.APPROVED }).sort({ _id: 1 }).lean(),
+    ]);
+    if (!employee) throw new AppError('Employee not found', 404);
+    const overtimeRecords = payableOvertimes(approvedOvertimes);
+    const dynamicConfig = timeConfig?.value || {};
+    // Hash exactly the sorted inputs used by the calculation, including removal
+    // of rows and changes to the shift behind an unchanged assignment.
+    const fingerprint = createHash('sha256').update(JSON.stringify([
+        employee, contracts, dynamicConfig, attendance, overtimeRecords, assignments, [...holidayDates].sort(), leaves,
+    ])).digest('hex');
+    return { employee, contracts, dynamicConfig, rawAttendanceRecords: attendance.filter(a => a.status === 'CheckedOut'),
+        overtimeRecords, assignments, holidayDates, annualLeaves: leaves.filter(l => l.type === 'Annual'), fingerprint };
+}
+
+async function generatePayroll(payload, actorId) {
+    const keys = [payload.employee_id];
+    if (payload.finalize) keys.push(guard.CATALOG);
+    return guard.withLocks(keys, () => calculatePayroll(payload, actorId));
+}
+
+async function calculatePayroll(payload, actorId) {
+    const calculationStarted = new Date();
+    const {
+        employee_id, month, year, deduction = 0, standard_month_hours = DEFAULT_STANDARD_MONTH_HOURS,
+        overtime_rate = DEFAULT_OVERTIME_RATE, finalize = false, engineConfig = {},
+    } = payload;
     const { start, end } = monthRange(year, month);
     const existingPayroll = await Payroll.findOne({ employee_id, month, year });
-    if (existingPayroll?.status === 'Finalized') {
-        throw new AppError('Finalized payroll cannot be regenerated', 409);
+    if (existingPayroll?.status === 'Finalized') throw new AppError('Finalized payroll cannot be regenerated', 409);
+    if (existingPayroll?.applied_adjustments?.length) throw new AppError('Payroll with applied adjustments cannot be regenerated', 409);
+    const { employee, contracts, dynamicConfig, rawAttendanceRecords, overtimeRecords, assignments,
+        holidayDates, annualLeaves, fingerprint } = await loadInputs(employee_id, start, end);
+    if (!(standard_month_hours > 0)) throw new AppError('Standard hours must be positive', 400);
+    if (!contracts.length) throw new AppError('Approved or signed contract not found for payroll period', 409);
+    const segments = contracts.map(row => ({ contract: row, coverage: getContractCoverage(row, start, end), shifts: [] }));
+    for (let i = 1; i < segments.length; i++) {
+        if (segments[i].coverage.effective_start <= segments[i - 1].coverage.effective_end) {
+            throw new AppError('Overlapping contracts require HR review', 409);
+        }
     }
-
-    // 1. Strictly prioritize legally binding Signed contract first
-    let contract = await Contract.findOne({
-        employee_id,
-        status: 'Signed',
-        $or: [
-            { start_date: { $lte: end } },
-            { start_date: { $lte: end.toISOString() } },
-        ],
-        $and: [
-            {
-                $or: [
-                    { end_date: null },
-                    { end_date: { $gte: start } },
-                    { end_date: { $gte: start.toISOString() } },
-                ],
-            },
-        ],
-    }).sort({ start_date: -1 });
-
-    // 2. If no Signed contract exists, fallback to Approved contract
-    if (!contract) {
-        contract = await Contract.findOne({
-            employee_id,
-            status: 'Approved',
-            $or: [
-                { start_date: { $lte: end } },
-                { start_date: { $lte: end.toISOString() } },
-            ],
-            $and: [
-                {
-                    $or: [
-                        { end_date: null },
-                        { end_date: { $gte: start } },
-                        { end_date: { $gte: start.toISOString() } },
-                    ],
-                },
-            ],
-        }).sort({ start_date: -1 });
-    }
-
-    if (!contract) {
-        throw new AppError('Approved or signed contract not found for payroll period', 409);
-    }
-
-    const contractCoverage = getContractCoverage(contract, start, end);
+    const { contract, coverage: contractCoverage } = segments.at(-1);
     const contractSnapshot = buildContractSnapshot(contract, contractCoverage);
-
-    const timeConfig = await Setting.findOne({ key: 'time_config' });
-    const dynamicConfig = timeConfig && timeConfig.value ? timeConfig.value : {};
-    
     const PayrollEngine = require('./payrollEngine');
-    // Attendance proves time worked; it does not approve overtime. Payroll may
-    // pay overtime only up to the employee's separately approved OT record.
-    const engine = new PayrollEngine({
-        ...dynamicConfig,
-        ...engineConfig,
-        useStrictOTApproval: true,
-    });
-
-    const [rawAttendanceRecords, overtimeRecords, assignments, holidayDates] = await Promise.all([
-        Attendance.find({
-            employee_id,
-            $or: [
-                { work_date: { $gte: start, $lte: end } },
-                { work_date: { $gte: start.toISOString(), $lte: end.toISOString() } },
-            ],
-            status: 'CheckedOut',
-        }),
-        Overtime.find({
-            employee_id,
-            $or: [
-                { work_date: { $gte: start, $lte: end } },
-                { work_date: { $gte: start.toISOString(), $lte: end.toISOString() } },
-            ],
-            status: REQUEST_STATUS.APPROVED,
-        }),
-        ShiftAssignment.find({
-            employee_id,
-            $or: [
-                { work_date: { $gte: start, $lte: end } },
-                { work_date: { $gte: start.toISOString(), $lte: end.toISOString() } },
-            ],
-        }).populate('shift_id'),
-        holidayService.getHolidayDatesInRange(start, end),
-    ]);
+    const engine = new PayrollEngine({ ...dynamicConfig, ...engineConfig, useStrictOTApproval: true });
 
     // Enforce approval gate: only 'verified' or 'approved' attendance records are payable
     const attendanceRecords = [];
@@ -187,7 +176,7 @@ async function generatePayroll(payload, actorId) {
     overtimeRecords.forEach(ot => {
         const key = workDateKey(ot.work_date);
         if (!key) return;
-        const type = ['Weekday', 'Weekend', 'Holiday'].includes(ot.type) ? ot.type : 'Weekday';
+        const type = ot.type;
         const dayType = type === 'Holiday' ? 'Holiday' : type === 'Weekend' ? 'Weekend' : 'Normal';
         const existing = approvedOTByDate[key] || { hours: 0, dayType: 'Normal', priority: 0 };
         const priority = dayType === 'Holiday' ? 2 : dayType === 'Weekend' ? 1 : 0;
@@ -199,28 +188,27 @@ async function generatePayroll(payload, actorId) {
     });
 
     const totalWorkHours = roundMoney(attendanceRecords.reduce((sum, item) => sum + (item.worked_hours || 0), 0));
-    const totalOvertimeHours = roundMoney(overtimeRecords.reduce((sum, item) => sum + (item.hours || 0), 0));
-    const coveredStandardHours = roundMoney(standard_month_hours * contractCoverage.ratio);
-    const contractBasicSalary = roundMoney(contract.base_salary * contractCoverage.ratio);
-    const contractAllowance = roundMoney((contract.allowances || []).reduce((sum, item) => sum + (item.amount || 0), 0) * contractCoverage.ratio);
-    const hourlyRate = standard_month_hours > 0 ? contract.base_salary / standard_month_hours : 0;
-    
-    // Generate shifts for Payroll Engine
-    let engineShifts = [];
     const attendanceByDate = {};
+    const restDays = Array.isArray(dynamicConfig.rest_days) ? dynamicConfig.rest_days
+        : (Number(standard_month_hours) >= 208 ? [0] : [0, 6]);
 
     attendanceRecords.forEach(att => {
+        const issue = require('./attendance.service').intervalIssue(att, shiftMap[workDateKey(att.work_date)]);
+        if (issue && issue !== 'OUTSIDE_ASSIGNED_SHIFT') {
+            throw new AppError('Invalid attendance interval. Correct attendance before calculating pay.', 409);
+        }
         if (att.check_in && att.check_out) {
             const dateKey = workDateKey(att.work_date);
             attendanceByDate[dateKey] = att;
 
             const dayOfWeek = new Date(att.work_date).getUTCDay();
             const isHoliday = holidayDates.has(dateKey);
-            const restDays = Array.isArray(dynamicConfig.rest_days)
-                ? dynamicConfig.rest_days
-                : (Number(standard_month_hours) >= 208 ? [0] : [0, 6]);
             const isWeekend = restDays.includes(dayOfWeek);
-            engineShifts.push({
+            // A night shift belongs to the business date on which it started.
+            const date = startOfDate(att.work_date);
+            const segment = segments.find(s => s.coverage.effective_start <= date && date <= s.coverage.effective_end);
+            if (!segment) throw new AppError('Attendance outside contract coverage on ' + dateKey + '. Review required.', 409);
+            segment.shifts.push({
                 startTime: att.check_in,
                 endTime: att.check_out,
                 dayType: approvedOTByDate[dateKey]?.dayType === 'Holiday'
@@ -236,83 +224,75 @@ async function generatePayroll(payload, actorId) {
         }
     });
 
-    // Handle Overtime records:
-    // If there is an attendance record for the same day, the OT is likely ALREADY included in the duration.
-    // We only add a separate OT shift if there's no attendance record (e.g., manual OT on day off).
-    overtimeRecords.forEach(ot => {
-        const dateKey = workDateKey(ot.work_date);
-        
-        if (!attendanceByDate[dateKey]) {
-            // Case: No attendance at Kiosk, but approved OT record exists.
-            // We treat this as a separate shift.
-            // P1 FIX: Dùng 17:00 ICT (UTC+7 = 10:00 UTC) để đảm bảo tính giờ ca nhất quán theo giờ VN
-            const workDate = new Date(ot.work_date);
-            const otStart = new Date(Date.UTC(
-                workDate.getUTCFullYear(),
-                workDate.getUTCMonth(),
-                workDate.getUTCDate(),
-                10, 0, 0, 0
-            ));
-            const otEnd = new Date(otStart.getTime() + (ot.hours || 0) * 3600000);
-            
-            let dayType = 'Normal';
-            if (holidayDates.has(dateKey)) dayType = 'Holiday';
-            else if (ot.type === 'Weekend') dayType = 'Weekend';
-            if (ot.type === 'Holiday') dayType = 'Holiday'; // explicit OT type always wins
-
-            engineShifts.push({
-                startTime: otStart,
-                endTime: otEnd,
-                dayType,
-                allowedOTMins: (ot.hours || 0) * 60,
-                overtimeOnly: true,
-            });
-        }
+    const breakdown = [];
+    const contractSegments = [];
+    const allowances = [];
+    let contractBasicSalary = 0, contractAllowance = 0, coveredStandardHours = 0;
+    let basicSalary = 0, allowance = 0, regularWorkHours = 0, paidLeaveHours = 0, payableRegularHours = 0;
+    let overtimeSalary = 0, engineOvertimeHours = 0, nightAllowance = 0, normalNightWages = 0;
+    // Apply the monthly cap once. A change of rate on a weekend must not
+    // remove regular hours merely because weekdays are unevenly distributed.
+    const calculated = segments.map(({ contract: row, coverage, shifts }) => {
+        const rate = row.base_salary / standard_month_hours;
+        const result = engine.calculate(rate, shifts);
+        const ordinary = roundMoney(result.detailedBreakdown.filter(b => b.category.endsWith('_normal'))
+            .reduce((sum, b) => sum + b.hours, 0));
+        const leave = annualLeaveHours(annualLeaves, coverage, holidayDates, shiftMap, attendanceByDate, restDays);
+        const proportion = coverage.covered_days / coverage.period_days;
+        const hours = standard_month_hours * proportion;
+        return { row, coverage, rate, result, ordinary, leave, proportion, hours };
     });
-
-    const engineResult = engine.calculate(hourlyRate, engineShifts);
-
-    // Regular salary attendance ratio must not be inflated by overtime, whether
-    // that overtime was approved or not. The engine breakdown separates normal
-    // hours from OT using the shift rules and approval limit above.
-    const regularWorkHours = roundMoney(engineResult.detailedBreakdown
-        .filter((bucket) => bucket.category.endsWith('_day_normal') || bucket.category.endsWith('_night_normal'))
-        .reduce((sum, bucket) => sum + bucket.hours, 0));
-    const payableRegularHours = Math.min(regularWorkHours, coveredStandardHours);
-    const attendanceRatio = coveredStandardHours > 0 ? payableRegularHours / coveredStandardHours : 0;
-    const basicSalary = roundMoney(contractBasicSalary * attendanceRatio);
-    const allowance = roundMoney(contractAllowance * attendanceRatio);
-
-    // Dynamic OT & Night Allowance Calculation based on Engine breakdown
-    let overtimeSalary = 0;
-    let engineOvertimeHours = 0;
-    let nightAllowance = 0;
-    engineResult.detailedBreakdown.forEach(b => {
-        if (b.category.includes('_ot')) {
-            overtimeSalary += b.amount;
-            engineOvertimeHours += b.hours;
-        } else if (b.category.includes('night_normal') && b.multiplier > 1.0) {
-            // Phụ cấp làm việc ban đêm 30% trên giờ làm việc tiêu chuẩn ca đêm (Khoản 2 Điều 98 BLLĐ 2019)
-            nightAllowance += Math.round(b.hours * hourlyRate * (b.multiplier - 1.0));
+    const scheduledHours = calculated.reduce((total, part) => total + part.hours, 0);
+    const recordedHours = calculated.reduce((total, part) => total + part.ordinary + part.leave, 0);
+    const factor = recordedHours > scheduledHours ? scheduledHours / recordedHours : 1;
+    for (const { row, coverage, rate, result, ordinary, leave, proportion, hours } of calculated) {
+        const payable = (ordinary + leave) * factor;
+        const fraction = payable / standard_month_hours;
+        const base = row.base_salary * fraction;
+        const extras = (row.allowances || []).reduce((sum, item) => sum + item.amount, 0);
+        contractBasicSalary += row.base_salary * proportion;
+        contractAllowance += extras * proportion;
+        coveredStandardHours += hours;
+        basicSalary += base;
+        allowance += extras * fraction;
+        regularWorkHours += ordinary;
+        paidLeaveHours += leave;
+        payableRegularHours += payable;
+        contractSegments.push({ ...buildContractSnapshot(row, coverage), regular_hours: ordinary,
+            leave_hours: leave, payable_hours: roundMoney(payable), basic_salary: roundMoney(base), hourly_rate: roundMoney(rate) });
+        for (const a of row.allowances || []) {
+            allowances.push({ name: a.name, contract_amount: a.amount, payable_amount: roundMoney(a.amount * fraction) });
         }
-    });
-    
-    // Safety check: Ensure OT salary doesn't exceed total income if engine breakdown is complex
-    overtimeSalary = Math.min(overtimeSalary, engineResult.totalIncome);
-
+        for (const b of result.detailedBreakdown) {
+            breakdown.push(b);
+            if (b.category.includes('_ot')) {
+                overtimeSalary += b.amount;
+                engineOvertimeHours += b.hours;
+            } else if (b.category.endsWith('_night_normal')) {
+                normalNightWages += b.hours * rate;
+                if (b.multiplier > 1) nightAllowance += Math.round(b.hours * rate * (b.multiplier - 1));
+            }
+        }
+    }
+    const attendanceRatio = coveredStandardHours ? payableRegularHours / coveredStandardHours : 0;
+    contractBasicSalary = roundMoney(contractBasicSalary);
+    contractAllowance = roundMoney(contractAllowance);
+    basicSalary = roundMoney(basicSalary);
+    allowance = roundMoney(allowance);
     const grossSalary = roundMoney(basicSalary + allowance + overtimeSalary + nightAllowance);
     const totalIncome = grossSalary;
 
     // Tự động tính các khoản trích nộp bảo hiểm bắt buộc theo luật (BHXH 8%, BHYT 1.5%, BHTN 1%)
-    const statutoryInsurance = calculateStatutoryInsurance(contractBasicSalary);
-
-    // Tính thuế Thu nhập cá nhân (TNCN) lũy tiến 7 bậc (Thông tư 111/2013/TT-BTC, NQ 954/2020/UBTVQH14)
-    const nonTaxableAllowance = roundMoney(allowance); // Phụ cấp thỏa thuận không đóng BHXH và không chịu thuế
+    const statutoryInsurance = calculateStatutoryInsurance(contractBasicSalary, {
+        year, month, region: dynamicConfig.insurance_region ?? 1,
+    });
+    const exemptWages = overtimeSalary + nightAllowance + Math.min(basicSalary, Math.round(normalNightWages));
     const pitTax = calculatePersonalIncomeTax(totalIncome, {
-        non_taxable_allowance: nonTaxableAllowance,
+        year, month, exempt_wages: exemptWages,
+        non_taxable_allowance: roundMoney(allowance),
         insurance_deduction: statutoryInsurance.total_insurance,
         personal_relief: payload.personal_relief,
-        dependents_count: payload.dependents_count || 0,
+        dependents_count: payload.dependents_count ?? employee.dependents_count ?? 0,
     });
 
     // Xác định các khoản khấu trừ áp dụng
@@ -320,9 +300,8 @@ async function generatePayroll(payload, actorId) {
     let taxDeduction = 0;
     let finalDeduction = 0;
 
-    const useStatutoryDeductions = payload.include_statutory_deductions === true ||
-        payload.auto_deductions === true ||
-        dynamicConfig.auto_statutory_deductions === true;
+    const useStatutoryDeductions = payload.include_statutory_deductions ??
+        payload.auto_deductions ?? dynamicConfig.auto_statutory_deductions ?? false;
 
     if (useStatutoryDeductions) {
         insuranceDeduction = statutoryInsurance.total_insurance;
@@ -357,20 +336,22 @@ async function generatePayroll(payload, actorId) {
                 rawAccount = null;
             }
         }
-        const maskedAccount = rawAccount ? String(rawAccount).replace(/\d(?=\d{4})/g, '*') : 'N/A';
+        const maskedAccount = rawAccount ? '****' + String(rawAccount).slice(-4) : 'N/A';
         bankPayoutInfo = {
             bank_name: primary.bank_name || 'N/A',
             account_holder_name: primary.account_holder_name || employee.full_name,
-            account_number_decrypted: rawAccount,
             account_number_masked: maskedAccount,
             payout_amount: netSalary,
             encryption_algorithm: 'AES-256-GCM',
-            status: 'Ready',
+            status: rawAccount ? 'Ready' : 'MissingAccount',
         };
     }
 
+    if (finalize) await ensureAttendanceReady(employee_id, start, end, calculationStarted);
+    await guard.assertOwned();
     const payroll = await Payroll.findOneAndUpdate(
-        { employee_id, month, year },
+        { employee_id, month, year, status: 'Draft', 'applied_adjustments.0': { $exists: false },
+            ...(existingPayroll && { _id: existingPayroll._id, updatedAt: existingPayroll.updatedAt }) },
         {
             employee_id,
             month,
@@ -387,9 +368,11 @@ async function generatePayroll(payload, actorId) {
             deduction: finalDeduction,
             net_salary: netSalary,
             status: finalize ? 'Finalized' : 'Draft',
-            generated_at: new Date(),
+            generated_at: calculationStarted,
             generated_by: actorId,
             calculation_details: {
+                input_fingerprint: fingerprint,
+                contract_segments: contractSegments,
                 contract_id: contract._id,
                 contract_status: contract.status,
                 contract_type: contract.type,
@@ -402,19 +385,18 @@ async function generatePayroll(payload, actorId) {
                 unassigned_shift_attendance_count: unassignedShiftAttendances.length,
                 unassigned_shift_attendances: unassignedShiftAttendances,
                 overtime_record_count: overtimeRecords.length,
-                covered_standard_hours: coveredStandardHours,
+                covered_standard_hours: roundMoney(coveredStandardHours),
+                include_statutory_deductions: useStatutoryDeductions,
+                statutory_period: { year, month, insurance_region: dynamicConfig.insurance_region ?? 1 },
+                paid_leave_hours: paidLeaveHours,
                 regular_work_hours: regularWorkHours,
-                payable_regular_hours: payableRegularHours,
+                payable_regular_hours: roundMoney(payableRegularHours),
                 attendance_ratio: roundMoney(attendanceRatio),
                 contract_basic_salary: contractBasicSalary,
                 contract_allowance: contractAllowance,
-                contract_allowances_breakdown: (contract.allowances || []).map((a) => ({
-                    name: a.name,
-                    contract_amount: a.amount,
-                    payable_amount: roundMoney((a.amount || 0) * contractCoverage.ratio * attendanceRatio),
-                })),
-                hourly_rate: roundMoney(hourlyRate),
-                engine_breakdown: engineResult.detailedBreakdown,
+                contract_allowances_breakdown: allowances,
+                hourly_rate: segments.length === 1 ? contractSegments[0].hourly_rate : null,
+                engine_breakdown: breakdown,
                 night_allowance: nightAllowance,
                 gross_salary: grossSalary,
                 statutory_insurance: statutoryInsurance,
@@ -423,11 +405,15 @@ async function generatePayroll(payload, actorId) {
             },
         },
         {
-            upsert: true,
+            upsert: !existingPayroll,
             returnDocument: 'after',
             runValidators: true,
         },
-    ).populate('employee_id generated_by');
+    ).populate('employee_id generated_by').catch(error => {
+        if (error.code === 11000) throw new AppError('Payroll changed during generation', 409);
+        throw error;
+    });
+    if (!payroll) throw new AppError('Payroll changed during generation', 409);
 
     return payroll;
 }
@@ -484,6 +470,12 @@ function buildContractSnapshot(contract, coverage) {
 }
 
 async function finalizePayroll(payrollId, actorId, req) {
+    const original = await Payroll.findById(payrollId).select('employee_id');
+    if (!original) throw new AppError('Payroll record not found', 404);
+    return guard.withLocks([original.employee_id, guard.CATALOG], () => finalizeLocked(payrollId, actorId, req));
+}
+
+async function finalizeLocked(payrollId, actorId, req) {
     const { logAction } = require('./audit.service');
     const { AUDIT_ACTIONS } = require('../constants/auditActions');
 
@@ -494,8 +486,21 @@ async function finalizePayroll(payrollId, actorId, req) {
     if (payroll.status === 'Finalized') {
         return payroll;
     }
-    payroll.status = 'Finalized';
-    await payroll.save();
+    const { start, end } = monthRange(payroll.year, payroll.month);
+    await ensureAttendanceReady(payroll.employee_id, start, end, payroll.generated_at || payroll.createdAt);
+    if (payroll.calculation_details?.excluded_attendances?.some(row => row.review_status !== 'rejected')) {
+        throw new AppError('Regenerate payroll after attendance review', 409);
+    }
+    const current = await loadInputs(payroll.employee_id, start, end);
+    if (current.fingerprint !== payroll.calculation_details?.input_fingerprint) {
+        throw new AppError('Payroll inputs changed. Regenerate the draft before finalizing.', 409);
+    }
+    await guard.assertOwned();
+    const locked = await Payroll.findOneAndUpdate(
+        { _id: payrollId, status: 'Draft', updatedAt: payroll.updatedAt },
+        { $set: { status: 'Finalized' } }, { returnDocument: 'after' },
+    );
+    if (!locked) throw new AppError('Payroll changed during finalization', 409);
 
     await logAction({
         userId: actorId,
@@ -511,7 +516,7 @@ async function finalizePayroll(payrollId, actorId, req) {
         req,
     });
 
-    return payroll;
+    return locked;
 }
 
 async function createPayrollAdjustment(payload, actorId, req) {
@@ -530,7 +535,7 @@ async function createPayrollAdjustment(payload, actorId, req) {
         throw new AppError('Adjustment reason is required', 400);
     }
     const numAmount = Number(amount);
-    if (isNaN(numAmount) || numAmount === 0) {
+    if (!Number.isFinite(numAmount) || numAmount === 0) {
         throw new AppError('Adjustment amount must be a non-zero number', 400);
     }
 
@@ -580,6 +585,42 @@ async function createPayrollAdjustment(payload, actorId, req) {
     return adjustment;
 }
 
+async function applyAdjustment(adjustment) {
+    const id = String(adjustment._id);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const payroll = await Payroll.findById(adjustment.payroll_id).lean();
+        if (!payroll) throw new AppError('Payroll record not found', 404);
+        const applied = payroll.applied_adjustments?.find(item => item.id === id);
+        if (applied) return applied;
+
+        const before = payroll.net_salary;
+        const after = roundMoney(before + adjustment.amount);
+        if (after < 0 || (payroll.status === 'Finalized' && !adjustment.step1_approved_by)) {
+            adjustment.status = adjustment.step1_approved_by ? 'Approved_Step1' : 'Pending';
+            adjustment.final_approved_by = null;
+            adjustment.final_approved_at = null;
+            await adjustment.save();
+            throw new AppError('Review adjustment against current payroll before approval', 409);
+        }
+        const receipt = { id, before, after, applied_at: new Date() };
+        const changes = { net_salary: after };
+        if (adjustment.amount > 0) {
+            changes.allowance = roundMoney((payroll.allowance || 0) + adjustment.amount);
+            changes.gross_salary = roundMoney((payroll.gross_salary || before + payroll.deduction) + adjustment.amount);
+            changes['calculation_details.gross_salary'] = changes.gross_salary;
+        } else {
+            changes.deduction = roundMoney((payroll.deduction || 0) - adjustment.amount);
+        }
+        if (payroll.calculation_details?.bank_payout) changes['calculation_details.bank_payout.payout_amount'] = after;
+        const result = await Payroll.updateOne({
+            _id: payroll._id, net_salary: before, status: payroll.status, updatedAt: payroll.updatedAt,
+            'applied_adjustments.id': { $ne: id },
+        }, { $set: changes, $push: { applied_adjustments: receipt } });
+        if (result.modifiedCount) return receipt;
+    }
+    throw new AppError('Payroll changed concurrently. Retry adjustment.', 409);
+}
+
 async function approvePayrollAdjustment(adjustmentId, actorId, req) {
     const { PayrollAdjustment } = require('../models');
     const { logAction } = require('./audit.service');
@@ -594,6 +635,9 @@ async function approvePayrollAdjustment(adjustmentId, actorId, req) {
         throw new AppError(`Adjustment is already in final state: ${adjustment.status}`, 400);
     }
 
+    if (adjustment.status === 'Pending' && await Payroll.exists({ _id: adjustment.payroll_id, status: 'Finalized' })) {
+        adjustment.requires_two_step_approval = true;
+    }
     if (adjustment.requires_two_step_approval && adjustment.status === 'Pending') {
         // Step 1 approval
         adjustment.status = 'Approved_Step1';
@@ -619,23 +663,21 @@ async function approvePayrollAdjustment(adjustmentId, actorId, req) {
         }
     }
 
-    adjustment.status = 'Approved';
-    adjustment.final_approved_by = actorId;
-    adjustment.final_approved_at = new Date();
-    adjustment.applied_at = new Date();
-    await adjustment.save();
-
-    // Apply adjustment to payroll record
-    const payroll = await Payroll.findById(adjustment.payroll_id);
-    if (payroll) {
-        payroll.net_salary = adjustment.after_net_salary;
-        if (adjustment.amount > 0) {
-            payroll.allowance = roundMoney((payroll.allowance || 0) + adjustment.amount);
-        } else {
-            payroll.deduction = roundMoney((payroll.deduction || 0) + Math.abs(adjustment.amount));
-        }
-        await payroll.save();
+    // Claim with optimistic concurrency before writing to a second collection.
+    // Retrying after an interrupted save reads the receipt on the payroll.
+    if (adjustment.status !== 'Applying') {
+        adjustment.status = 'Applying';
+        adjustment.final_approved_by = actorId;
+        adjustment.final_approved_at = new Date();
+        await adjustment.save();
     }
+
+    const receipt = await applyAdjustment(adjustment);
+    adjustment.before_net_salary = receipt.before;
+    adjustment.after_net_salary = receipt.after;
+    adjustment.status = 'Approved';
+    adjustment.applied_at = receipt.applied_at;
+    await adjustment.save();
 
     await logAction({
         userId: actorId,
@@ -667,6 +709,7 @@ async function rejectPayrollAdjustment(adjustmentId, actorId, reason, req) {
         throw new AppError(`Adjustment is already in final state: ${adjustment.status}`, 400);
     }
 
+    if (adjustment.status === 'Applying') throw new AppError('Adjustment is being applied', 409);
     adjustment.status = 'Rejected';
     adjustment.rejected_by = actorId;
     adjustment.rejection_reason = reason || 'Rejected by approver';
@@ -928,12 +971,7 @@ async function generateAllPayroll(payload, actorId) {
                     reason: `Bảng lương đã chốt (Finalized), không được phép tính lại.`,
                 });
             } else {
-                const isEligible = summary.eligiblePending.some(
-                    (e) => e._id.toString() === existing._id.toString()
-                );
-                if (isEligible) {
-                    targetEmployees.push(existing);
-                }
+                targetEmployees.push(existing);
             }
         });
         targetEmployees.push(...summary.eligiblePending);
@@ -958,6 +996,7 @@ async function generateAllPayroll(payload, actorId) {
                             standard_month_hours,
                             overtime_rate,
                             finalize: Boolean(finalize),
+                            include_statutory_deductions: payload.include_statutory_deductions,
                             engineConfig,
                         },
                         actorId
@@ -972,6 +1011,7 @@ async function generateAllPayroll(payload, actorId) {
                         basic_salary: payroll.basic_salary,
                         overtime_salary: payroll.overtime_salary,
                         allowance: payroll.allowance,
+                        gross_salary: payroll.gross_salary,
                         net_salary: payroll.net_salary,
                         status: payroll.status,
                     });
@@ -993,6 +1033,7 @@ async function generateAllPayroll(payload, actorId) {
         total_basic_salary: roundMoney(succeeded.reduce((s, p) => s + (p.basic_salary || 0), 0)),
         total_allowance: roundMoney(succeeded.reduce((s, p) => s + (p.allowance || 0), 0)),
         total_overtime_salary: roundMoney(succeeded.reduce((s, p) => s + (p.overtime_salary || 0), 0)),
+        total_gross_salary: roundMoney(succeeded.reduce((s, p) => s + (p.gross_salary || 0), 0)),
         total_net_salary: roundMoney(succeeded.reduce((s, p) => s + (p.net_salary || 0), 0)),
     };
 

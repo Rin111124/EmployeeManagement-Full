@@ -11,6 +11,7 @@
  */
 
 import fs from 'fs';
+import { pathToFileURL } from 'node:url';
 import path from 'path';
 import crypto from 'crypto';
 import { createRequire } from 'module';
@@ -25,8 +26,6 @@ const mongoose = (() => {
         }
     }
 })();
-
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/employee_management';
 
 async function performRestore(archivePath, targetUri = null) {
     const mongoUri = targetUri || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/employee_management';
@@ -54,25 +53,48 @@ async function performRestore(archivePath, targetUri = null) {
     const backupData = JSON.parse(decrypted.toString('utf8'));
 
     console.log(`[RESTORE] Archive timestamp: ${backupData.timestamp}`);
-    console.log(`[RESTORE] Target database: ${mongoUri}`);
+    if (!['1.0', '2.0'].includes(backupData.version)) throw new Error('Unsupported backup format');
+    const legacy = backupData.version === '1.0';
+    if (legacy) console.warn('[RESTORE] Legacy JSON backup cannot recover original BSON types or missing indexes.');
 
     await mongoose.connect(mongoUri);
+    const db = mongoose.connection.db;
+    const staged = new Map();
     try {
-        for (const [colName, docs] of Object.entries(backupData.collections)) {
-            const col = mongoose.connection.db.collection(colName);
-            await col.deleteMany({});
-            if (docs.length > 0) {
-                await col.insertMany(docs);
+        // Verify all documents and build all indexes before replacing any collection.
+        for (const [name, entries] of Object.entries(backupData.collections)) {
+            if (!Array.isArray(entries) || name.startsWith('system.')) throw new Error('Invalid backup collection');
+            const temp = await db.createCollection('restore_' + crypto.randomUUID());
+            staged.set(name, temp);
+            for (let offset = 0; offset < entries.length; offset += 500) {
+                const batch = entries.slice(offset, offset + 500);
+                const documents = legacy ? batch : batch.map(entry => mongoose.mongo.BSON.deserialize(
+                    Buffer.from(entry, 'base64'), { promoteValues: false },
+                ));
+                await temp.insertMany(documents);
             }
-            console.log(`[RESTORE]   - ${colName}: restored ${docs.length} documents.`);
+            let indexes = backupData.indexes?.[name];
+            if (legacy) {
+                const exists = await db.listCollections({ name }).hasNext();
+                indexes = exists ? (await db.collection(name).indexes())
+                    .filter(index => index.name !== '_id_').map(({ v, ns, ...spec }) => spec) : [];
+            }
+            if (!Array.isArray(indexes)) throw new Error('Missing index definitions for ' + name);
+            if (indexes.length) await temp.createIndexes(indexes);
         }
-        console.log(`[RESTORE] âœ… Restore drill completed successfully.`);
+        for (const [name, temp] of staged) {
+            await temp.rename(name, { dropTarget: true });
+            staged.delete(name);
+            console.log(`[RESTORE]   - ${name}: restored ${backupData.collections[name].length} documents.`);
+        }
+        console.log('[RESTORE] Restore completed successfully.');
     } finally {
+        await Promise.allSettled([...staged.values()].map(temp => temp.drop()));
         await mongoose.disconnect();
     }
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const targetArchive = process.argv[2];
     if (!targetArchive) {
         console.error('Usage: node scripts/backup/restore-encrypted-mongo.mjs <path-to-archive.enc>');

@@ -2,6 +2,8 @@
 
 Backend cham cong va quan ly nhan vien dung Node.js, Express, MongoDB va Mongoose.
 
+Xem [hướng dẫn trợ lý nhân sự HRMS](HRMS_AGENT.md) để thử hội thoại nhiều lượt, cấu hình Ollama và kiểm tra quy trình gửi đơn.
+
 ## Structure
 
 ```text
@@ -206,3 +208,32 @@ Production HRM workflows included:
 - Payroll can be generated from the active contract, checked-out attendance, and approved overtime.
 - `/health/ready` returns `503` when MongoDB is not connected, suitable for readiness probes.
 
+## Nghiệm thu công và lương
+
+Triển khai đồng bộ backend, worker tính lương, dịch vụ chấm công, web và hai app Expo. Dừng worker cũ trước khi chốt lương để các tiến trình cùng sử dụng cơ chế khóa mới. Nếu MongoDB tắt tự tạo chỉ mục, kiểm tra chỉ mục duy nhất có điều kiện `one_active_scan_per_employee` trên mô hình Attendance của dịch vụ chấm công. Rà soát riêng các lượt cũ đang mở trước khi chuyển đổi. Bản nâng cấp không tự thay đổi dữ liệu lịch sử.
+
+| Cấu hình | Mặc định | Áp dụng |
+|---|---:|---|
+| `ATTENDANCE_DEBOUNCE_SECONDS` | 45 giây | Dịch vụ chấm công gộp các lượt quét liên tiếp của cùng nhân viên. |
+| `ATTENDANCE_MAX_HOURS` | 16 giờ | Giới hạn từ lúc vào tới lúc ra, kể cả ca qua đêm. |
+| `SHIFT_GRACE_MINUTES` | 240 phút | Khoảng dung sai quanh ca. Giờ ra vẫn chịu giới hạn tổng thời lượng. |
+
+Đặt hai cấu hình thời lượng giống nhau ở HRMS và dịch vụ chấm công. Kiosk dùng lịch từ lần đồng bộ danh bạ gần nhất, mặc định cập nhật mỗi 5 phút. Khi thiếu lịch, dịch vụ vẫn kiểm tra giới hạn thời lượng. HRMS đối chiếu lại với ca đã phân. Ca qua đêm dùng ngày bắt đầu theo giờ Việt Nam để chọn kỳ và hợp đồng.
+
+### Quy trình xử lý
+
+1. Quản lý chỉ xử lý đơn trong phòng ban được gán. HR và Admin có phạm vi toàn công ty. Người duyệt không được tự duyệt đơn hay sửa công thủ công cho mình. Đơn nửa ngày gửi `total_days=0.5`, cùng ngày bắt đầu và kết thúc, kèm `leave_period` bằng `morning` hoặc `afternoon`.
+2. Đối chiếu công chờ duyệt và khiếu nại trước khi chốt. Đơn sửa công cần đủ giờ vào và ra sau khi ghép với công gốc. MongoDB replica set dùng giao dịch. Với MongoDB đơn, ứng dụng hoàn tác nếu ghi quyết định thất bại. Nếu tiến trình dừng đột ngột giữa hai lần ghi, đối chiếu các đơn chờ với công gốc khi khởi động lại.
+3. Tính lại bản nháp tạo trước bản nâng cấp. Khi chốt, hệ thống so sánh dữ liệu công, đơn đã duyệt, hợp đồng, ca, ngày lễ, cấu hình và thông tin chi trả với lúc tạo nháp. HTTP 409 yêu cầu xử lý xung đột hoặc tính lại. Nếu bản nháp cũ có khoản điều chỉnh đã áp dụng, cần HR đối chiếu riêng trước khi chuyển đổi. Không xóa lịch sử để vượt kiểm tra.
+4. Với kỳ đã chốt, mở chi tiết phiếu lương và chọn **Điều chỉnh sau chốt lương**. Gửi số tiền chênh lệch có dấu và lý do. Hai tài khoản HR hoặc Admin khác người đề nghị, khác người nhận lương và khác nhau duyệt lần lượt. Khoản điều chỉnh thay đổi số thực lĩnh và thông tin chi dự kiến. Kiểm tra riêng việc chi bổ sung nếu đã chuyển khoản kỳ gốc.
+
+Các API dưới `/api/v1/payroll` gồm `GET` và `POST /:id/adjustments` theo mã phiếu, `POST /adjustments/:id/approve` và `POST /adjustments/:id/reject` theo mã đề nghị. Khi từ chối cần gửi `reason`. Khi đề nghị cần gửi `amount` và `reason`.
+
+### Đối soát đơn tăng ca trước khi tính lương
+
+Web, ứng dụng nhân viên, chatbot và nhập hàng loạt dùng chung ba mã `Weekday`, `Weekend`, `Holiday`. Hệ thống đọc `Normal`, `Regular` và `Weekday Overtime` là `Weekday`. Hai tên cũ `Weekend Overtime` và `Holiday Overtime` tương ứng với `Weekend` và `Holiday`. Bản nháp tính theo tên loại cũ có thể cần tính lại.
+
+1. Từ thư mục gốc, chạy `npm --prefix packages/backend run db:audit-overtime` với `MONGODB_URI` của môi trường cần đối soát. Lệnh chỉ đọc và chỉ in số đếm. Thêm `-- --details` để lấy mã đơn, trạng thái đơn và kỳ lương liên quan khi xử lý nội bộ.
+2. `legacyTypes` đếm những đơn dùng tên cũ. `invalidRows` đếm dữ liệu thiếu hoặc chưa nhận diện được. `duplicateGroups` đếm nhóm đơn đang chờ hoặc đã duyệt trùng nhân viên, ngày công, số giờ, loại và lý do sau khi chuẩn hóa Unicode, khoảng trắng và chữ hoa, chữ thường. Đơn đã hủy hoặc từ chối không giữ chỗ.
+3. `multipleApproved` đếm nhóm có hơn một đơn đã duyệt. Khi tính hoặc chốt lương, API trả HTTP 409 với mã `DUPLICATE_APPROVED_OVERTIME` và mã các đơn liên quan. Kiểm tra lịch làm, giờ quét và nội dung công việc. Với kỳ mở, HR xử lý đơn ghi trùng hoặc bổ sung thông tin phân biệt hai công việc, lưu lý do và tính lại bản nháp. Nếu gặp `UNKNOWN_OVERTIME_TYPE`, đối chiếu loại tăng ca trước khi tính lại.
+4. `finalizedAtRisk` đếm nhóm có nhiều đơn đã duyệt trong kỳ đã chốt. Đối chiếu số giờ và tiền thực trả trước khi đề nghị điều chỉnh. Báo cáo không sửa đơn, thay đổi phiếu đã chốt hay tự kết luận đã trả thừa.

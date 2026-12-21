@@ -152,7 +152,8 @@ function searchPolicies(question, currentUser = null) {
         if (!isRoleAllowed) continue;
 
         // Kiểm tra quyền theo phòng ban (nếu tài liệu giới hạn)
-        if (doc.allowed_departments && currentUser?.employee_id?.department) {
+        if (doc.allowed_departments) {
+            if (!currentUser?.employee_id?.department) continue;
             const userDeptNorm = normalizeText(currentUser.employee_id.department);
             const isDeptAllowed = doc.allowed_departments.some((dept) => normalizeText(dept) === userDeptNorm);
             if (!isDeptAllowed) continue;

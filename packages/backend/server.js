@@ -64,6 +64,11 @@ async function bootstrap() {
 
             // Khởi động scheduled jobs sau khi server đã lắng nghe thành công
             startScheduler();
+            const { preloadOllama } = require('./services/chatbot.service');
+            const start = Date.now();
+            void preloadOllama().then(loaded => {
+                if (loaded) logger.info('Ollama model loaded', { durationMs: Date.now() - start });
+            }).catch(() => logger.warn('Ollama preload failed. The Agent can still use the database fallback.'));
         });
 
         // 5. Khởi động BullMQ workers (graceful — chỉ start nếu Redis sẵn sàng)

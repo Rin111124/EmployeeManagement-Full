@@ -566,3 +566,267 @@ test('getUnassignedShiftsReport() — detects checkouts without shifts', async (
     assert.equal(report.warning_code, 'UNSCHEDULED_WORK_NO_SHIFT');
 });
 
+
+test('Annual leave, 2026 deductions and batch recalculation agree on a full month', async () => {
+    const { LeaveRequest } = require('../models');
+    const employee = await createEmployee('annual');
+    const employee_id = employee._id;
+    await createContract(employee_id, { base_salary: 20_000_000, allowances: [] });
+    const day = new Date('2026-10-14');
+    await LeaveRequest.create({
+        employee_id, type: 'Annual', start_date: day, end_date: day, total_days: 1, status: 'Approved',
+    });
+    const params = { employee_id, month: 10, year: 2026, standard_month_hours: 8, include_statutory_deductions: true };
+    const draft = await payrollService.generatePayroll(params, employee_id);
+    assert.equal(draft.calculation_details.paid_leave_hours, 8);
+    assert.equal(draft.insurance_deduction, 2_100_000);
+    assert.equal(draft.tax_deduction, 120_000);
+    assert.equal(draft.net_salary, 17_780_000);
+    const result = await payrollService.generateAllPayroll({ ...params, skipExisting: false }, employee_id);
+    assert.equal(result.succeeded.find(r => String(r.employee_id) === String(employee_id)).net_salary, draft.net_salary);
+    assert.equal(result.totals.total_gross_salary, result.succeeded.reduce((sum, p) => sum + p.gross_salary, 0));
+    await LeaveRequest.updateOne({ employee_id }, { total_days: 0.5 });
+    const half = await payrollService.generatePayroll({ ...params, include_statutory_deductions: false }, employee_id);
+    assert.equal(half.calculation_details.paid_leave_hours, 4);
+    assert.equal(half.net_salary, 10_000_000);
+});
+
+test('Approved OT alone is unpaid and unresolved attendance blocks both finalization paths', async () => {
+    const employee = await createEmployee('guard');
+    const employee_id = employee._id;
+    await createContract(employee_id);
+    const params = { employee_id, month: 9, year: 2026 };
+    await Overtime.create({ employee_id, work_date: new Date('2026-09-02'), hours: 8,
+        type: 'Holiday', status: 'Approved', reason: 'Holiday plan' });
+    const draft = await payrollService.generatePayroll(params, employee_id);
+    assert.equal(draft.overtime_salary, 0);
+    assert.equal(draft.net_salary, 0);
+    const row = await createAttendance(employee_id, '2026-09-03');
+    await Attendance.updateOne({ _id: row._id }, { review_status: 'pending_review' });
+    await assert.rejects(payrollService.finalizePayroll(draft._id, employee_id), /attendance/i);
+    await assert.rejects(payrollService.generatePayroll({ ...params, finalize: true }, employee_id), /attendance/i);
+    assert.equal((await Payroll.findById(draft._id)).status, 'Draft');
+});
+
+test('Two pending bonuses both affect net salary and the bank payout exactly once', async () => {
+    const employee = await createEmployee('bonus');
+    const employee_id = employee._id;
+    const payroll = await Payroll.create({ employee_id, month: 10, year: 2026,
+        basic_salary: 20_000_000, gross_salary: 20_000_000, net_salary: 20_000_000,
+        calculation_details: { bank_payout: { payout_amount: 20_000_000 } } });
+    const adjustments = [];
+    for (const amount of [1_000_000, 2_000_000]) {
+        adjustments.push(await payrollService.createPayrollAdjustment({
+            payroll_id: payroll._id, amount, adjustment_type: 'Bonus', reason: 'Test bonus',
+        }, employee_id));
+    }
+    const approver = new mongoose.Types.ObjectId();
+    for (const a of adjustments) await payrollService.approvePayrollAdjustment(a._id, approver);
+    await assert.rejects(payrollService.approvePayrollAdjustment(adjustments[0]._id, approver));
+    const updated = await Payroll.findById(payroll._id);
+    assert.equal(updated.net_salary, 23_000_000);
+    assert.equal(updated.gross_salary, 23_000_000);
+    assert.equal(updated.calculation_details.bank_payout.payout_amount, 23_000_000);
+    assert.equal(updated.allowance, 3_000_000);
+});
+
+test('Historical payout redaction hides the field before cleanup and removes only that field on apply', async () => {
+    const { redactPayrollAccounts } = require('../scripts/redactPayrollAccounts');
+    const { db } = mongoose.connection;
+    const emp = await createEmployee('historic-payout');
+    const record = await Payroll.create({ employee_id: emp._id, year: 2025, month: 7,
+        basic_salary: 100, net_salary: 100, status: 'Finalized',
+        calculation_details: { bank_payout: { account_number_decrypted: 'fake1234', account_number_masked: '****1234' } } });
+    const id = record._id;
+    assert.equal((await Payroll.findById(id).lean()).calculation_details.bank_payout.account_number_decrypted, undefined);
+    assert.deepEqual(await redactPayrollAccounts(db), { matched: 1, modified: 0 });
+    assert.equal((await Payroll.collection.findOne({ _id: id })).calculation_details.bank_payout.account_number_decrypted, 'fake1234');
+    assert.deepEqual(await redactPayrollAccounts(db, { apply: true }), { matched: 1, modified: 1 });
+    const stored = await Payroll.collection.findOne({ _id: id });
+    assert.deepEqual(stored.calculation_details.bank_payout, { account_number_masked: '****1234' });
+    assert.equal(stored.status, 'Finalized');
+    assert.equal(stored.net_salary, 100);
+    assert.deepEqual(await redactPayrollAccounts(db, { apply: true }), { matched: 0, modified: 0 });
+});
+
+const attendanceSvc = require('../services/attendance.service');
+const workflow = require('../services/requestWorkflow.service');
+const disputes = require('../services/attendanceDispute.service');
+const { LeaveRequest, Shift, ShiftAssignment, AttendanceDispute } = require('../models');
+const hr = { _id: new mongoose.Types.ObjectId(), roles: ['HR'] };
+const conflict = e => e.statusCode === 409;
+const lunchDay = { start_date: new Date('2026-01-07'), end_date: new Date('2026-01-07'), type: 'Annual', total_days: 1 };
+
+async function january(code) {
+    const employee_id = (await createEmployee(code))._id;
+    const contract = await createContract(employee_id, { base_salary: 17600000, allowances: [] });
+    const params = { employee_id, month: 1, year: 2026, standard_month_hours: 176, include_statutory_deductions: false };
+    const record = await Attendance.create({ employee_id, work_date: new Date('2026-01-06'),
+        check_in: new Date('2026-01-06T01:00Z'), check_out: new Date('2026-01-06T12:00Z'),
+        worked_hours: 10, status: 'CheckedOut', review_status: 'verified' });
+    return { params, contract, record, employee_id };
+}
+
+test('Finalization detects OT, leave, contract, shift, deleted input and then freezes attendance', async () => {
+    const { params, contract, record, employee_id } = await january('fingerprint');
+    const generate = () => payrollService.generatePayroll(params, hr._id);
+    const draft = await generate();
+    const finalize = () => payrollService.finalizePayroll(draft._id, hr._id);
+    assert.equal(draft.net_salary, 800000);
+    const ot = await workflow.createOwn('overtime', employee_id, { work_date: record.work_date, hours: 2, type: 'Weekday' });
+    await workflow.transition('overtime', ot._id, 'Approved', hr._id, '', hr);
+    await assert.rejects(finalize(), conflict);
+    assert.equal((await generate()).net_salary, 1100000);
+    const leave = await workflow.createOwn('leave', employee_id, lunchDay);
+    await workflow.transition('leave', leave._id, 'Approved', hr._id, '', hr);
+    await assert.rejects(finalize(), conflict);
+    assert.equal((await generate()).net_salary, 1900000);
+    contract.base_salary *= 2;
+    await contract.save();
+    await assert.rejects(finalize(), conflict);
+    await generate();
+    const shift = await Shift.create({ shift_name: 'Test', start_time: '08:00', end_time: '17:00', standard_hours: 8 });
+    await ShiftAssignment.create({ employee_id, shift_id: shift._id, work_date: record.work_date });
+    await assert.rejects(finalize(), conflict);
+    await generate();
+    await attendanceSvc.deleteAttendance(record._id);
+    await assert.rejects(finalize(), conflict);
+    await generate();
+    await finalize();
+    await assert.rejects(attendanceSvc.createAttendance(record.toObject()), conflict);
+    await assert.rejects(attendanceSvc.syncFromDevice(record.toObject()), conflict);
+});
+
+test('A concurrent edit and finalization cannot both succeed', async () => {
+    const { params, record } = await january('race');
+    const draft = await payrollService.generatePayroll(params, hr._id);
+    const results = await Promise.allSettled([
+        payrollService.finalizePayroll(draft._id, hr._id),
+        attendanceSvc.updateAttendance(record._id, { check_out: new Date('2026-01-06T05:00Z') }),
+    ]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.ok(conflict(results.find(r => r.status === 'rejected').reason));
+});
+
+test('Contract boundaries require coverage and consecutive contracts apply their own rates', async () => {
+    const { params, contract, employee_id } = await january('coverage');
+    contract.start_date = new Date('2026-01-15');
+    await contract.save();
+    const generate = () => payrollService.generatePayroll(params, hr._id);
+    await assert.rejects(generate(), /outside contract/);
+    const other = await createContract(employee_id, { end_date: new Date('2026-01-15'), base_salary: 8800000, allowances: [] });
+    await assert.rejects(generate(), /Overlapping/);
+    other.end_date = new Date('2026-01-14');
+    await other.save();
+    await Attendance.create({ employee_id, work_date: new Date('2026-01-19'), status: 'CheckedOut', worked_hours: 8,
+        check_in: new Date('2026-01-19T01:00Z'), check_out: new Date('2026-01-19T12:00Z') });
+    const payroll = await generate();
+    assert.equal(payroll.net_salary, 1200000);
+    assert.deepEqual(payroll.calculation_details.contract_segments.map(s => s.basic_salary), [400000, 800000]);
+});
+
+test('Competing leave submissions and independent half days, cancellation, paid leave', async () => {
+    const { params, employee_id } = await january('slots');
+    const add = payload => workflow.createOwn('leave', employee_id, payload);
+    const results = await Promise.allSettled([add(lunchDay), add(lunchDay)]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    const first = await LeaveRequest.findOne({ employee_id });
+    await workflow.cancelOwn('leave', first._id, employee_id);
+    const half = { ...lunchDay, total_days: 0.5 };
+    for (const leave_period of ['morning', 'afternoon']) {
+        const row = await add({ ...half, leave_period });
+        await workflow.transition('leave', row._id, 'Approved', hr._id, '', hr);
+    }
+    await assert.rejects(add(lunchDay), conflict);
+    const payroll = await payrollService.generatePayroll(params, hr._id);
+    assert.equal(payroll.calculation_details.paid_leave_hours, 8);
+});
+
+test('Dispute cannot approve only an exit, link another employee or overwrite a closed month', async () => {
+    const { employee_id, params, record } = await january('correction');
+    const data = { work_date: '2026-01-08', proposed_check_out: '2026-01-08T10:00Z', reason: 'Missing exit', dispute_type: 'missing_check_out' };
+    await assert.rejects(disputes.createDispute(employee_id, { ...data, attendance_id: record._id }), /match employee/);
+    const row = await disputes.createDispute(employee_id, data);
+    const approve = () => disputes.approveDispute(row._id, hr._id, 'Reviewed', hr);
+    await assert.rejects(approve(), conflict);
+    assert.equal((await AttendanceDispute.findById(row._id)).status, 'Pending');
+    await attendanceSvc.createAttendance({ employee_id, work_date: data.work_date, check_in: '2026-01-08T01:00Z' });
+    const approved = await approve();
+    assert.equal(approved.attendance_id.status, 'CheckedOut');
+    assert.ok(approved.attendance_id.worked_hours > 0);
+    await payrollService.generatePayroll({ ...params, finalize: true }, hr._id);
+    await assert.rejects(attendanceSvc.deleteAttendance(record._id), conflict);
+    await assert.rejects(attendanceSvc.updateAttendance(record._id, { check_out: new Date() }), conflict);
+});
+
+test('72-hour sync is unpaid and blocks payroll. Review cannot silently reverse rejection', async () => {
+    const { employee_id, params } = await january('long');
+    const row = await attendanceSvc.syncFromDevice({ employee_id, check_in: '2026-01-10T01:00Z', check_out: '2026-01-13T01:00Z' });
+    assert.equal(row.review_status, 'pending_review');
+    assert.equal(row.worked_hours, 0);
+    await assert.rejects(payrollService.generatePayroll({ ...params, finalize: true }, hr._id), conflict);
+    const review = decision => attendanceSvc.reviewAttendance(row._id, { decision }, hr._id, hr);
+    await assert.rejects(review('approved'), conflict);
+    await review('rejected');
+    await assert.rejects(review('approved'), conflict);
+});
+
+test('Overnight shift keeps its work date, missing-checkout detector waits until the deadline', async () => {
+    const employee_id = (await createEmployee('night'))._id;
+    const shift = await Shift.create({ shift_name: 'Night', start_time: '22:00', end_time: '06:00', standard_hours: 8, is_night_shift: true });
+    await ShiftAssignment.create({ employee_id, shift_id: shift._id, work_date: new Date('2026-01-20') });
+    const scan = { employee_id, check_in: '2026-01-20T15:00Z' };
+    await attendanceSvc.syncFromDevice(scan);
+    const { detectMissingCheckouts } = require('../jobs/missingCheckoutDetector.job');
+    assert.equal((await detectMissingCheckouts(employee_id, new Date('2026-01-20T18:00Z'))).detected, 0);
+    const exit = await attendanceSvc.syncFromDevice({ ...scan, check_out: '2026-01-20T23:00Z' });
+    assert.equal(exit.review_status, 'verified');
+    assert.equal(exit.status, 'CheckedOut');
+    assert.equal(exit.work_date.toISOString().slice(0, 10), '2026-01-20');
+});
+
+test('Out-of-order HRMS deliveries preserve only the latest open shift across different work dates', async () => {
+    const employee_id = (await createEmployee('delayed-entry'))._id;
+    const send = day => attendanceSvc.syncFromDevice({ employee_id, check_in: '2026-01-' + day + 'T01:00Z' });
+    const first = await send('09');
+    const late = await send('08');
+    assert.equal(late.status, 'MissingCheckout');
+    assert.equal(late.review_status, 'pending_review');
+    await send('10');
+    assert.equal((await Attendance.findById(first._id)).review_status, 'pending_review');
+    assert.equal(await Attendance.countDocuments({ employee_id, status: 'CheckedIn' }), 1);
+    assert.equal((await Attendance.findOne({ employee_id, status: 'CheckedIn' })).work_date.getUTCDate(), 10);
+});
+
+test('legacy duplicate approvals block generation and finalization until HR resolves the duplicate', async () => {
+    const { auditOvertime } = require('../scripts/auditOvertime');
+    const { employee_id, record, params } = await january('alias');
+    const row = { employee_id, work_date: record.work_date, hours: 2, type: 'Weekday',
+        reason: 'Bàn giao', status: 'Approved' };
+    const original = await Overtime.create(row);
+    const draft = await payrollService.generatePayroll(params, hr._id);
+    const old = await Overtime.collection.insertOne({ ...row, type: 'Normal', reason: ' BÀN  GIAO '.normalize('NFD') });
+    const duplicate = err => err.statusCode === 409 && err.details.code === 'DUPLICATE_APPROVED_OVERTIME';
+    await assert.rejects(payrollService.generatePayroll(params, hr._id), duplicate);
+    await assert.rejects(payrollService.generatePayroll({ ...params, finalize: true }, hr._id), duplicate);
+    await assert.rejects(payrollService.finalizePayroll(draft._id, hr._id), duplicate);
+    assert.equal((await Payroll.findById(draft._id)).status, 'Draft');
+    const report = await auditOvertime(mongoose.connection.db, { details: true });
+    const group = report.groups.find(g => g.requests.some(r => String(r.id) === String(original._id)));
+    assert.equal(group.requests.length, 2);
+    assert.equal(group.payroll_status, 'Draft');
+    assert.ok(report.multipleApproved >= 1);
+    assert.equal(JSON.stringify(group).includes('Bàn giao'), false);
+    assert.equal(await Overtime.countDocuments({ employee_id, status: 'Approved' }), 2);
+    await require('../services/adminResources.service').overtime.update(old.insertedId, { status: 'Rejected' });
+    const fixed = await payrollService.generatePayroll({ ...params, finalize: true }, hr._id);
+    assert.equal(fixed.total_overtime_hours, 2);
+    assert.equal(fixed.overtime_salary, 300000);
+
+    // A historical import after closing is reported, never silently removed.
+    await Overtime.collection.insertOne({ ...row, type: 'Weekday Overtime' });
+    const closed = await auditOvertime(mongoose.connection.db);
+    assert.ok(closed.finalizedAtRisk >= 1);
+    assert.equal(closed.groups, undefined);
+    assert.equal((await Payroll.findById(draft._id)).overtime_salary, 300000);
+});

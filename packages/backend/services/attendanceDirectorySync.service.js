@@ -1,6 +1,6 @@
 const crypto = require('crypto');
-const axios = require('axios');
-const { Employee } = require('../models');
+const { Employee, ShiftAssignment } = require('../models');
+const { getShiftEndTimestamp, workDateFromTimestamp } = require('./attendance.service');
 const env = require('../config/env');
 const { encryptJSON } = require('../utils/cryptoVault');
 
@@ -18,12 +18,11 @@ function buildPayload(employee) {
         department: employee.department,
         position: employee.position,
         status: employee.status || 'Active',
-        face_embedding: null,
+        face_embedding_ciphertext: null,
         face_embedding_updated_at: employee.updatedAt || new Date(0),
     };
-    if (face) {
-        if (env.nodeEnv === 'test') payload.face_embedding = face.embedding || null;
-        else payload.face_embedding_ciphertext = face.embedding_ciphertext || encryptJSON(face.embedding);
+    if (face && payload.status === 'Active') {
+        payload.face_embedding_ciphertext = face.embedding_ciphertext || encryptJSON(face.embedding);
         payload.face_embedding_updated_at = face.created_at || employee.updatedAt || new Date(0);
     }
     return payload;
@@ -34,7 +33,23 @@ async function performEmployeeDirectorySync() {
     const employees = await Employee.find()
         .select('+face_data.embedding +face_data.embedding_ciphertext')
         .lean();
-    const payload = employees.map(buildPayload);
+    // Keep a short calendar for overnight shifts and the 24-hour offline queue.
+    const today = +workDateFromTimestamp();
+    const day = 86400000;
+    const assignments = await ShiftAssignment.find({
+        work_date: { $gte: new Date(today - 2 * day), $lte: new Date(today + 2 * day) },
+    }).populate('shift_id', 'start_time end_time').lean();
+    const calendars = new Map();
+    for (const { employee_id, work_date, shift_id } of assignments) {
+        const end = getShiftEndTimestamp(work_date, shift_id);
+        if (!end) continue;
+        const id = String(employee_id);
+        if (!calendars.has(id)) calendars.set(id, []);
+        calendars.get(id).push({ date: work_date.toISOString().slice(0, 10), end });
+    }
+    const payload = employees.map(employee => ({
+        ...buildPayload(employee), shift_ends: calendars.get(String(employee._id)) || [],
+    }));
     const baseUrl = env.attendanceServiceUrl.replace(/\/+$/, '');
     const batchSize = 100;
     const syncRunId = crypto.randomUUID();
@@ -47,27 +62,22 @@ async function performEmployeeDirectorySync() {
             sync_run_id: syncRunId,
             complete: batchIndex === batchCount - 1,
         };
-        if (env.nodeEnv === 'test') {
-            const response = await global.fetch(`${baseUrl}/sync/employees`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-sync-secret': env.syncSecret },
-                body: JSON.stringify({ employees: body.employees }),
-            });
-            if (!response.ok) throw new Error(`Attendance directory sync failed with HTTP ${response.status}`);
-            continue;
-        }
+        const serialized = JSON.stringify(body);
         const timestamp = Date.now().toString();
-        const bodyHash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+        const bodyHash = crypto.createHash('sha256').update(serialized).digest('hex');
         const signature = crypto.createHmac('sha256', env.syncSecret)
             .update(`${timestamp}:${bodyHash}`).digest('hex');
-        await axios.post(`${baseUrl}/sync/employees`, body, {
+        const response = await global.fetch(`${baseUrl}/sync/employees`, {
+            method: 'POST',
+            body: serialized,
             headers: {
                 'Content-Type': 'application/json',
                 'x-sync-timestamp': timestamp,
                 'x-sync-signature': signature,
             },
-            timeout: 20_000,
+            signal: AbortSignal.timeout(20_000),
         });
+        if (!response.ok) throw new Error(`Attendance directory sync failed with HTTP ${response.status}`);
     }
     return {
         employee_count: payload.length,

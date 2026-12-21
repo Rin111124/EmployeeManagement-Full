@@ -529,65 +529,7 @@ async function simulatePersonalBenefit(question, currentUser = null) {
 /**
  * Cảnh báo thông minh cho Cán bộ Quản lý và HR (Proactive Alerts)
  */
-async function getManagementAlerts(currentUser = null) {
-    const roleLevel = getUserRoleLevel(currentUser);
-    if (roleLevel === 'EMPLOYEE') {
-        return {
-            isForbidden: true,
-            message: 'Dạ tính năng Cảnh báo quản trị nhân sự và rà soát chuyên cần toàn bộ phận chỉ dành riêng cho Cán bộ Quản lý (Manager) và phòng Nhân sự (Admin/HR) ạ.',
-        };
-    }
-
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-
-    // 1. Cảnh báo đi muộn >= 3 lần trong tháng (nguy cơ hạ mức chuyên cần theo Điều 2 Nội quy)
-    const lateRisks = await Attendance.aggregate([
-        { $match: { work_date: { $gte: startOfMonth, $lte: endOfMonth }, late_minutes: { $gt: 0 } } },
-        { $group: { _id: '$employee_id', lateCount: { $sum: 1 }, totalLateMins: { $sum: '$late_minutes' } } },
-        { $match: { lateCount: { $gte: 3 } } },
-        { $sort: { lateCount: -1 } },
-        { $lookup: { from: 'employees', localField: '_id', foreignField: '_id', as: 'emp' } },
-        { $unwind: '$emp' },
-    ]);
-
-    // 2. Cảnh báo hợp đồng sắp hết hạn trong 30 ngày
-    const in30Days = new Date();
-    in30Days.setDate(in30Days.getDate() + 30);
-    const expiringContracts = await Contract.find({
-        status: { $in: ['Signed', 'Approved'] },
-        end_date: { $gte: now, $lte: in30Days },
-    })
-        .populate('employee_id', 'employee_code full_name department')
-        .lean();
-
-    // 3. Đơn từ chờ duyệt
-    const pendingLeaves = await LeaveRequest.countDocuments({ status: 'Pending' });
-    const pendingOvertime = await Overtime.countDocuments({ status: 'Pending' });
-
-    return {
-        isManagementAlerts: true,
-        month: now.getMonth() + 1,
-        year: now.getFullYear(),
-        lateRisks: lateRisks.map((item) => ({
-            employee_code: item.emp.employee_code,
-            full_name: item.emp.full_name,
-            department: item.emp.department,
-            late_count: item.lateCount,
-            total_late_minutes: item.totalLateMins,
-        })),
-        expiringContracts: expiringContracts.filter((c) => c.employee_id).map((c) => ({
-            employee_code: c.employee_id.employee_code,
-            full_name: c.employee_id.full_name,
-            department: c.employee_id.department,
-            contract_number: c.contract_number,
-            end_date: c.end_date,
-        })),
-        pendingLeaves,
-        pendingOvertime,
-    };
-}
+const { managementAlerts: getManagementAlerts } = require('./hrAgent/management');
 
 /**
  * Lấy phòng ban của Manager

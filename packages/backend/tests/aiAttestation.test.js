@@ -31,3 +31,13 @@ test('PAD evidence requires a valid score, boolean result, and embedding before 
     assert.equal(hasPadEvidence({ ...result, is_live: 1 }), false);
     assert.equal(hasPadEvidence({ ...result, embedding: null }), false);
 });
+
+test('Attestation keeps the specific action verified by the AI service', () => {
+    const result = {
+        embedding: Array(512).fill(0.01), is_live: true, liveness_score: 0.95,
+        liveness: { method: 'rgb-pad-model' }, action_challenge: { required: 'turn_right', verified: true },
+    };
+    const proof = createAiAttestation(result, 'test-secret', Date.now(), 'test-nonce', 'kiosk', 'test-challenge');
+    assert.equal(proof.action_required, 'turn_right');
+    assert.equal(proof.action_verified, true);
+});

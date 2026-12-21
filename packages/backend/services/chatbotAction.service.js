@@ -3,9 +3,11 @@ const env = require('../config/env');
 const AppError = require('../utils/AppError');
 const auditService = require('./audit.service');
 const workflowService = require('./requestWorkflow.service');
-const { AttendanceDispute, Grievance, Employee } = require('../models');
+const { consumeDraft } = require('./hrAgent/session');
+const disputeService = require('./attendanceDispute.service');
+const grievanceService = require('./grievance.service');
 
-const ACTION_TOKEN_SECRET = env.jwtSecret || 'action-token-secret-fallback';
+const ACTION_TOKEN_SECRET = env.jwtSecret;
 const ACTION_EXPIRY = '15m';
 
 const SUPPORTED_ACTIONS = {
@@ -18,7 +20,7 @@ const SUPPORTED_ACTIONS = {
 /**
  * Chuẩn bị bản nháp thao tác nghiệp vụ cần người dùng xác nhận
  */
-function prepareActionDraft(actionType, user, payload, summary, recipient = 'Quản lý phòng ban & HR') {
+function prepareActionDraft(actionType, user, payload, summary, recipient, { id, sessionId }) {
     if (!SUPPORTED_ACTIONS[actionType]) {
         throw new AppError(`Thao tác không được hỗ trợ: ${actionType}`, 400);
     }
@@ -32,8 +34,9 @@ function prepareActionDraft(actionType, user, payload, summary, recipient = 'Qu�
         action_type: actionType,
         user_id: String(user._id || user.id),
         employee_id: String(employeeId),
-        payload,
-        created_at: Date.now(),
+        purpose: 'hrms-chatbot-action',
+        session_id: sessionId,
+        jti: id,
     };
 
     const confirmationToken = jwt.sign(tokenPayload, ACTION_TOKEN_SECRET, { expiresIn: ACTION_EXPIRY });
@@ -47,7 +50,7 @@ function prepareActionDraft(actionType, user, payload, summary, recipient = 'Qu�
         payload,
         confirmation_token: confirmationToken,
         expires_in_minutes: 15,
-        message: 'Em đã chuẩn bị sẵn nội dung theo yêu cầu của anh/chị. Anh/chị vui lòng kiểm tra kỹ và bấm "Xác nhận gửi" để chính thức gửi yêu cầu lên hệ thống nhé!',
+        message: 'Kiểm tra nội dung bản nháp trước khi xác nhận gửi.',
     };
 }
 
@@ -77,43 +80,41 @@ async function executeConfirmedAction(confirmationToken, currentUser, req = null
         throw new AppError('Bạn không có quyền xác nhận thao tác của tài khoản khác.', 403);
     }
 
-    const { action_type, employee_id, payload } = decoded;
+    if (decoded.purpose !== 'hrms-chatbot-action' || !SUPPORTED_ACTIONS[decoded.action_type]) {
+        throw new AppError('Vui lòng tạo lại bản nháp.', 400);
+    }
+    const { action_type, employee_id } = decoded;
+    const { payload } = await consumeDraft(currentUser, decoded.session_id, decoded.jti);
     let result = null;
 
     if (action_type === 'CREATE_LEAVE_REQUEST') {
         // Gửi qua service nghiệp vụ workflow hiện có (luôn ở trạng thái Pending, không tự duyệt)
         result = await workflowService.createOwn('leave', employee_id, {
-            type: payload.type || 'Annual',
+            type: payload.type,
             start_date: new Date(payload.start_date),
             end_date: new Date(payload.end_date),
-            total_days: Number(payload.total_days || 1),
-            reason: payload.reason || 'Nghỉ phép cá nhân',
+            total_days: payload.total_days,
+            leave_period: payload.leave_period,
+            reason: payload.reason,
         });
     } else if (action_type === 'CREATE_OVERTIME_REQUEST') {
         result = await workflowService.createOwn('overtime', employee_id, {
             work_date: new Date(payload.work_date),
-            hours: Number(payload.hours || 1),
-            type: payload.type || 'Regular',
-            reason: payload.reason || 'Làm thêm giờ công việc phát sinh',
+            hours: payload.hours,
+            type: payload.type,
+            reason: payload.reason,
         });
     } else if (action_type === 'CREATE_ATTENDANCE_DISPUTE') {
-        result = await AttendanceDispute.create({
-            employee_id,
-            work_date: new Date(payload.work_date),
-            dispute_type: payload.dispute_type || 'missing_check_out',
-            proposed_check_in: payload.proposed_check_in ? new Date(payload.proposed_check_in) : null,
-            proposed_check_out: payload.proposed_check_out ? new Date(payload.proposed_check_out) : null,
-            reason: payload.reason || 'Giải trình giờ chấm công',
-            status: 'Pending',
+        result = await disputeService.createDispute(employee_id, {
+            work_date: payload.work_date,
+            dispute_type: payload.dispute_type,
+            proposed_check_in: payload.proposed_check_in,
+            proposed_check_out: payload.proposed_check_out,
+            reason: payload.reason,
         });
     } else if (action_type === 'CREATE_GRIEVANCE') {
-        const validCategory = (payload.category || 'workplace').toLowerCase();
-        result = await Grievance.create({
-            employee_id,
-            title: payload.title || 'Kiến nghị hỗ trợ nhân viên',
-            category: ['salary', 'attendance', 'workplace', 'conflict', 'policy', 'other'].includes(validCategory) ? validCategory : 'other',
-            content: payload.content || payload.message || payload.description || 'Yêu cầu hỗ trợ',
-            status: 'Submitted',
+        result = await grievanceService.createGrievance(employee_id, {
+            title: payload.title, category: payload.category, content: payload.content,
         });
     } else {
         throw new AppError(`Hành động không hợp lệ: ${action_type}`, 400);
@@ -129,7 +130,7 @@ async function executeConfirmedAction(confirmationToken, currentUser, req = null
                 source: 'CHATBOT_CONFIRMED_ACTION',
                 action_type,
                 employee_id,
-                payload_summary: payload,
+                draft_id: decoded.jti,
             },
             req,
         });
@@ -141,8 +142,10 @@ async function executeConfirmedAction(confirmationToken, currentUser, req = null
         action_type,
         action_title: SUPPORTED_ACTIONS[action_type],
         status: 'SUBMITTED',
-        message: 'Dạ yêu cầu của anh/chị đã được gửi thành công lên hệ thống với trạng thái Chờ duyệt. Quản lý phòng ban và HR sẽ sớm xem xét xử lý nhé! 🎉',
-        data: result,
+        message: action_type === 'CREATE_GRIEVANCE'
+            ? 'Đã gửi kiến nghị đến phòng Nhân sự.'
+            : 'Đã gửi đơn. Đơn đang chờ duyệt.',
+        data: { _id: result._id, status: result.status, employee_id },
     };
 }
 

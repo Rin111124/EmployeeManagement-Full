@@ -9,7 +9,8 @@ const leaveSubmitSchema = Joi.object({
     type: Joi.string().trim().required(),
     start_date: Joi.date().required(),
     end_date: Joi.date().required(),
-    total_days: Joi.number().min(0).required(),
+    leave_period: Joi.string().valid('morning', 'afternoon').allow(null),
+    total_days: Joi.number().positive().multiple(0.5).required(),
     reason: Joi.string().trim().allow('', null),
 });
 
@@ -17,7 +18,8 @@ const leaveUpdateSchema = Joi.object({
     type: Joi.string().trim().optional(),
     start_date: Joi.date().optional(),
     end_date: Joi.date().optional(),
-    total_days: Joi.number().min(0).optional(),
+    leave_period: Joi.string().valid('morning', 'afternoon').allow(null),
+    total_days: Joi.number().positive().multiple(0.5).optional(),
     reason: Joi.string().trim().allow('', null).optional(),
 }).min(1);
 

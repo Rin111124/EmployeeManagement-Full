@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const AppError = require('../utils/AppError');
 const env = require('../config/env');
+const logger = require('../utils/logger');
 
 function notFound(req, res, next) {
     next(new AppError(`Route ${req.originalUrl} not found`, 404));
@@ -36,6 +37,12 @@ function errorHandler(err, req, res, next) {
     }
 
     const statusCode = error.statusCode || 500;
+
+    if (statusCode === 400) {
+        logger.warn(`[Client 400 Error] ${req.method} ${req.originalUrl}: ${error.message}`, {
+            details: error.details,
+        }, req.requestId);
+    }
 
     res.status(statusCode).json({
         success: false,

@@ -19,7 +19,28 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
     let performBackup;
     let performRestore;
 
+    async function targetState() {
+        const client = new mongoose.mongo.MongoClient(targetMongo.getUri());
+        try {
+            const db = client.db();
+            const state = {};
+            for (const { name } of await db.listCollections().toArray()) {
+                const collection = db.collection(name);
+                state[name] = {
+                    documents: await collection.find({}, { raw: true }).sort({ _id: 1 }).toArray(),
+                    indexes: await collection.indexes(),
+                };
+            }
+            return state;
+        } finally {
+            await client.close();
+        }
+    }
+
     before(async () => {
+        // Model initialization must not silently repair a missing index on the restored DB.
+        mongoose.set('autoIndex', false);
+        mongoose.set('autoCreate', false);
         process.env.BACKUP_ENCRYPTION_KEY = VALID_BACKUP_KEY;
         tempBackupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-drill-backup-'));
         process.env.BACKUP_OUT_DIR = tempBackupDir;
@@ -37,6 +58,7 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
         await mongoose.connect(sourceMongo.getUri());
         const db = mongoose.connection.db;
 
+        await db.collection('employees').createIndex({ employee_code: 1 }, { unique: true });
         // Seed Employees
         await db.collection('employees').insertMany([
             { employee_code: 'EMP001', full_name: 'Nguyen Van A', status: 'Active', department: 'Engineering' },
@@ -69,6 +91,7 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
     });
 
     after(async () => {
+        await mongoose.disconnect();
         if (sourceMongo) await sourceMongo.stop();
         if (targetMongo) await targetMongo.stop();
         if (tempBackupDir && fs.existsSync(tempBackupDir)) {
@@ -95,21 +118,32 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
         console.log(`[DRILL] Backup hoàn tất trong ${backupDurationMs}ms. Kích thước archive: ${metadata.sizeBytes} bytes.`);
     });
 
-    test('DRILL-02: Khôi phục vào DB cô lập, đo RTO và đối chiếu toàn vẹn dữ liệu 100%', async () => {
+    test('DRILL-02: Khôi phục vào DB cô lập, kiểm tra kiểu BSON, chỉ mục và truy vấn', async () => {
         const startRestore = Date.now();
         await performRestore(backupResult.archivePath, targetMongo.getUri());
         const rtoMs = Date.now() - startRestore;
 
-        console.log(`[DRILL] RTO thực tế: ${rtoMs}ms (mục tiêu RTO ≤ 4 giờ: ĐẠT ✅)`);
+        console.log(`[DRILL] Thời gian nạp bản sao vào MongoDB thử nghiệm: ${rtoMs}ms`);
+        assert.ok(rtoMs <= 4 * 60 * 60 * 1000, 'Thời gian nạp bản sao vượt 4 giờ');
 
         // Kết nối vào Target DB để đối chiếu dữ liệu
         await mongoose.connect(targetMongo.getUri());
         const targetDb = mongoose.connection.db;
 
-        const employees = await targetDb.collection('employees').find({}).toArray();
+        const employees = await targetDb.collection('employees').find({}).sort({ employee_code: 1 }).toArray();
         const attendances = await targetDb.collection('attendances').find({}).toArray();
         const payrolls = await targetDb.collection('payrolls').find({}).toArray();
         const auditLogs = await targetDb.collection('audit_logs').find({}).toArray();
+
+        assert.ok(employees[0]._id instanceof mongoose.Types.ObjectId);
+        assert.ok(attendances[0].check_in instanceof Date);
+        const matching = await targetDb.collection('attendances').countDocuments({
+            check_in: { $gte: new Date('2026-10-01T00:00:00Z'), $lt: new Date('2026-10-02T00:00:00Z') },
+        });
+        assert.equal(matching, 2);
+        const Employee = require('../models/employee');
+        assert.equal((await Employee.findById(String(employees[0]._id))).employee_code, 'EMP001');
+        assert.ok((await targetDb.collection('employees').indexes()).some(i => i.unique && i.key.employee_code === 1));
 
         assert.strictEqual(employees.length, 3, 'Employees count must match source exactly');
         assert.strictEqual(attendances.length, 2, 'Attendances count must match source exactly');
@@ -119,27 +153,20 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
         // Kiểm tra nội dung chi tiết
         assert.strictEqual(employees[0].employee_code, 'EMP001');
         assert.strictEqual(payrolls[0].status, 'Finalized');
-        assert.strictEqual(auditLogs[0].action, 'PAYROLL_FINALIZE');
+        assert.ok(auditLogs.some(entry => entry.action === 'PAYROLL_FINALIZE'));
 
         await mongoose.disconnect();
     });
 
     test('DRILL-03: Thất bại fail-closed khi giải mã bằng sai khóa (Wrong Key)', async () => {
+        const before = await targetState();
         process.env.BACKUP_ENCRYPTION_KEY = WRONG_BACKUP_KEY;
-
-        await assert.rejects(
-            async () => {
-                await performRestore(backupResult.archivePath, targetMongo.getUri());
-            },
-            (err) => {
-                assert.ok(err, 'Phải ném lỗi khi giải mã bằng khóa sai');
-                console.log(`[DRILL] Fail-closed với sai khóa: ${err.message}`);
-                return true;
-            }
-        );
-
-        // Khôi phục lại key đúng
-        process.env.BACKUP_ENCRYPTION_KEY = VALID_BACKUP_KEY;
+        try {
+            await assert.rejects(performRestore(backupResult.archivePath, targetMongo.getUri()), /authenticat/i);
+        } finally {
+            process.env.BACKUP_ENCRYPTION_KEY = VALID_BACKUP_KEY;
+        }
+        assert.deepEqual(await targetState(), before);
     });
 
     test('DRILL-04: Thất bại fail-closed khi file archive bị can thiệp byte (Tamper/Corruption check)', async () => {
@@ -151,15 +178,27 @@ describe('Disaster Recovery: Encrypted Backup & Restore Drill (Gate 5 / P2-DR-03
         tamperedBytes[45] ^= 0xff;
         fs.writeFileSync(tamperedPath, tamperedBytes);
 
-        await assert.rejects(
-            async () => {
-                await performRestore(tamperedPath, targetMongo.getUri());
-            },
-            (err) => {
-                assert.ok(err, 'Phải ném lỗi khi auth tag hoặc checksum không hợp lệ');
-                console.log(`[DRILL] Fail-closed khi file bị can thiệp byte: ${err.message}`);
-                return true;
-            }
-        );
+        const before = await targetState();
+        await assert.rejects(performRestore(tamperedPath, targetMongo.getUri()), /authenticat/i);
+        fs.copyFileSync(backupResult.metaPath, tamperedPath.replace(/\.enc$/, '.meta.json'));
+        await assert.rejects(performRestore(tamperedPath, targetMongo.getUri()), /checksum mismatch/i);
+        assert.deepEqual(await targetState(), before);
+    });
+
+    test('DRILL-05: Lỗi dựng chỉ mục phải giữ nguyên dữ liệu đích và dọn các bảng tạm', async () => {
+        const { encryptBackupArchive } = await import('../../../scripts/backup/backup-archive.mjs');
+        const { deriveBackupKey } = await import('../../../scripts/backup/backup-key.mjs');
+        const before = await targetState();
+        const invalid = path.join(tempBackupDir, 'duplicate.enc');
+        const doc = id => mongoose.mongo.BSON.serialize({ _id: id, employee_code: 'DUP' }).toString('base64');
+        // A valid first collection must not replace live payroll before the second index is built.
+        const archive = {
+            version: '2.0', timestamp: new Date().toISOString(),
+            collections: { payrolls: [], employees: [doc(1), doc(2)] },
+            indexes: { payrolls: [], employees: [{ name: 'code', key: { employee_code: 1 }, unique: true }] },
+        };
+        fs.writeFileSync(invalid, encryptBackupArchive(Buffer.from(JSON.stringify(archive)), deriveBackupKey()));
+        await assert.rejects(performRestore(invalid, targetMongo.getUri()), { code: 11000 });
+        assert.deepEqual(await targetState(), before);
     });
 });

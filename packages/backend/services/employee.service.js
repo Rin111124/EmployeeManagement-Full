@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { Employee, User } = require('../models');
+const { Employee, User, RefreshToken } = require('../models');
 const AppError = require('../utils/AppError');
 const { encryptJSON, decryptJSON } = require('../utils/cryptoVault');
 
@@ -72,6 +72,7 @@ async function createEmployee(payload) {
             username: account.username,
             password_hash,
             roles: account.roles,
+            is_active: employee.status === 'Active',
         });
     } catch (error) {
         await Employee.findByIdAndDelete(employee._id);
@@ -79,6 +80,16 @@ async function createEmployee(payload) {
     }
 
     return revealSensitiveFields(employee);
+}
+
+async function revokeEmployeeAccess(employeeId) {
+    const ids = await User.distinct('_id', { employee_id: employeeId });
+    await User.updateMany({ employee_id: employeeId }, { $set: {
+        is_active: false, two_factor_temp_token: null, two_factor_temp_expires: null,
+    } });
+    require('../utils/socket').disconnectEmployee(employeeId);
+    await RefreshToken.updateMany({ user_id: { $in: ids }, revoked_at: null }, { $set: { revoked_at: new Date() } });
+    require('./attendance.service').invalidateFaceCache();
 }
 
 async function updateEmployee(id, payload) {
@@ -91,6 +102,7 @@ async function updateEmployee(id, payload) {
         throw new AppError('Employee not found', 404);
     }
 
+    if (employee.status !== 'Active') await revokeEmployeeAccess(id);
     return revealSensitiveFields(employee);
 }
 
@@ -128,6 +140,7 @@ async function updateOwnProfile(id, payload) {
 }
 
 async function deleteEmployee(id) {
+    await revokeEmployeeAccess(id);
     const employee = await Employee.findByIdAndDelete(id);
     if (!employee) {
         throw new AppError('Employee not found', 404);
@@ -204,11 +217,15 @@ async function addFaceData(id, faceData) {
     return revealSensitiveFields(employee);
 }
 
+const guard = require('./periodGuard');
+const protectPayrollDetails = change => (employee, ...args) =>
+    guard.withLocks([employee], () => change(employee, ...args));
+
 module.exports = {
     createEmployee,
-    updateEmployee,
-    updateOwnProfile,
-    deleteEmployee,
+    updateEmployee: protectPayrollDetails(updateEmployee),
+    updateOwnProfile: protectPayrollDetails(updateOwnProfile),
+    deleteEmployee: protectPayrollDetails(deleteEmployee),
     getEmployee,
     listEmployees,
     addFaceData,

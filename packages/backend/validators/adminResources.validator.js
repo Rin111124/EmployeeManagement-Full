@@ -72,7 +72,8 @@ const leaveRequestCreate = Joi.object({
     type: Joi.string().trim().required(),
     start_date: Joi.date().required(),
     end_date: Joi.date().required(),
-    total_days: Joi.number().min(0).required(),
+    leave_period: Joi.string().valid('morning', 'afternoon').allow(null),
+    total_days: Joi.number().positive().multiple(0.5).required(),
     status: Joi.string().valid('Pending', 'Approved', 'Rejected', 'Cancelled').default('Pending'),
     reason: Joi.string().trim().allow('', null),
     review_note: Joi.string().trim().allow('', null),
@@ -121,7 +122,7 @@ const payrollCreate = Joi.object({
     allowance: Joi.number().min(0).default(0),
     deduction: Joi.number().min(0).default(0),
     net_salary: Joi.number().min(0).required(),
-    status: Joi.string().valid('Draft', 'Finalized').default('Draft'),
+    status: Joi.string().valid('Draft').default('Draft'),
 });
 
 const assetCreate = Joi.object({
@@ -182,7 +183,10 @@ module.exports = {
             days_of_week: Joi.array().items(Joi.number().min(0).max(6)).default([]),
             create_holiday_overtime: Joi.boolean().default(false),
         }),
-        listQuery: listQuery({
+        listQuery: Joi.object({
+            page: Joi.number().integer().min(1).default(1),
+            limit: Joi.number().integer().min(1).max(1000).default(20),
+            search: Joi.string().trim().allow('', null),
             employee_id: objectId,
             shift_id: objectId,
             from: Joi.date(),
@@ -222,7 +226,7 @@ module.exports = {
     },
     payroll: {
         create: payrollCreate,
-        update: optionalUpdate(payrollCreate),
+        update: optionalUpdate(payrollCreate).prefs({ noDefaults: true }),
         listQuery: listQuery({
             employee_id: objectId,
             month: Joi.number().integer().min(1).max(12),

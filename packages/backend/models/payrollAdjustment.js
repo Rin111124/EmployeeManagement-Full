@@ -33,7 +33,7 @@ const payrollAdjustmentSchema = new Schema(
         },
         status: {
             type: String,
-            enum: ['Pending', 'Approved_Step1', 'Approved', 'Rejected'],
+            enum: ['Pending', 'Approved_Step1', 'Applying', 'Approved', 'Rejected'],
             default: 'Pending',
             trim: true,
             index: true,
@@ -90,6 +90,7 @@ const payrollAdjustmentSchema = new Schema(
     },
     {
         timestamps: true,
+        optimisticConcurrency: true,
         collection: 'payroll_adjustments',
     }
 );

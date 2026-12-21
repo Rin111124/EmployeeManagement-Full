@@ -2,14 +2,23 @@ const attendanceService = require('../services/attendance.service');
 const { detectMissingCheckouts } = require('../jobs/missingCheckoutDetector.job');
 const auditService = require('../services/audit.service');
 const { AUDIT_ACTIONS } = require('../constants/auditActions');
-const { MANAGEMENT_ROLES } = require('../constants/roles');
+const scope = require('../services/employeeScope');
+
+async function scopedQuery(req) {
+    return { ...req.query, employee_id: await scope.filterFor(req.user, req.query.employee_id) };
+}
+
+async function checkTarget(req, decision) {
+    const row = await Attendance.findById(req.params.id).select('employee_id');
+    if (row) await scope.check(req.user, row.employee_id, decision);
+}
 const asyncHandler = require('../utils/asyncHandler');
 const socketManager = require('../utils/socket');
 const { Attendance } = require('../models');
 const { startOfDay } = require('../utils/date');
 
 const checkIn = asyncHandler(async (req, res) => {
-    const attendance = await attendanceService.checkIn(req.body);
+    const attendance = await attendanceService.checkIn(req.body, req.user);
     await auditService.logAction({
         userId: req.user._id,
         action: AUDIT_ACTIONS.ATTENDANCE_CHECK_IN,
@@ -25,7 +34,7 @@ const checkIn = asyncHandler(async (req, res) => {
 });
 
 const checkOut = asyncHandler(async (req, res) => {
-    const attendance = await attendanceService.checkOut(req.body);
+    const attendance = await attendanceService.checkOut(req.body, req.user);
     await auditService.logAction({
         userId: req.user._id,
         action: AUDIT_ACTIONS.ATTENDANCE_CHECK_OUT,
@@ -41,11 +50,7 @@ const checkOut = asyncHandler(async (req, res) => {
 });
 
 const getHistory = asyncHandler(async (req, res) => {
-    const roles = req.user.roles || [];
-    if (!MANAGEMENT_ROLES.some((role) => roles.includes(role))) {
-        req.query.employee_id = req.user.employee_id._id.toString();
-    }
-    const result = await attendanceService.getHistory(req.query);
+    const result = await attendanceService.getHistory(await scopedQuery(req));
     res.json({
         success: true,
         data: result,
@@ -53,6 +58,7 @@ const getHistory = asyncHandler(async (req, res) => {
 });
 
 const getAttendance = asyncHandler(async (req, res) => {
+    await checkTarget(req, false);
     const attendance = await attendanceService.getAttendance(req.params.id);
     res.json({
         success: true,
@@ -61,6 +67,7 @@ const getAttendance = asyncHandler(async (req, res) => {
 });
 
 const createAttendance = asyncHandler(async (req, res) => {
+    await scope.check(req.user, req.body.employee_id, true);
     const attendance = await attendanceService.createAttendance(req.body);
     await auditService.logAction({
         userId: req.user._id,
@@ -77,6 +84,7 @@ const createAttendance = asyncHandler(async (req, res) => {
 });
 
 const updateAttendance = asyncHandler(async (req, res) => {
+    await checkTarget(req, true);
     const requestedChanges = Object.fromEntries(
         Object.entries(req.body).filter(([field]) => !['reason', 'check_in_face_image', 'check_out_face_image'].includes(field)),
     );
@@ -115,6 +123,7 @@ const updateAttendance = asyncHandler(async (req, res) => {
 });
 
 const deleteAttendance = asyncHandler(async (req, res) => {
+    await checkTarget(req, true);
     await attendanceService.deleteAttendance(req.params.id);
     await auditService.logAction({
         userId: req.user._id,
@@ -126,7 +135,7 @@ const deleteAttendance = asyncHandler(async (req, res) => {
 });
 
 const dailyReport = asyncHandler(async (req, res) => {
-    const result = await attendanceService.dailyReport(req.query.date);
+    const result = await attendanceService.dailyReport(req.query.date, await scope.filterFor(req.user));
     res.json({
         success: true,
         data: result,
@@ -134,7 +143,7 @@ const dailyReport = asyncHandler(async (req, res) => {
 });
 
 const monthlyReport = asyncHandler(async (req, res) => {
-    const result = await attendanceService.monthlyReport(req.query.year, req.query.month);
+    const result = await attendanceService.monthlyReport(req.query.year, req.query.month, await scope.filterFor(req.user));
     res.json({
         success: true,
         data: result,
@@ -205,7 +214,7 @@ const syncFromDevice = asyncHandler(async (req, res) => {
 });
 
 const getSuspicious = asyncHandler(async (req, res) => {
-    const result = await attendanceService.getSuspiciousAttendances(req.query);
+    const result = await attendanceService.getSuspiciousAttendances(await scopedQuery(req));
     res.json({
         success: true,
         data: result,
@@ -213,7 +222,9 @@ const getSuspicious = asyncHandler(async (req, res) => {
 });
 
 const reviewAttendance = asyncHandler(async (req, res) => {
-    const result = await attendanceService.reviewAttendance(req.params.id, req.body, req.user._id);
+    const result = await attendanceService.reviewAttendance(req.params.id, req.body, req.user._id, req.user);
+    await auditService.logAction({ userId: req.user._id, action: 'ATTENDANCE_REVIEW',
+        target: { type: 'Attendance', id: result._id }, metadata: { decision: result.review_status, reason: result.review_reason }, req });
     res.json({
         success: true,
         message: 'Attendance review processed successfully',
@@ -226,8 +237,8 @@ const reviewAttendance = asyncHandler(async (req, res) => {
  * Kích hoạt thủ công job phát hiện missing checkout — dành cho HR/Admin/Manager.
  * Trả về số bản ghi đã được cập nhật và danh sách ID tương ứng.
  */
-const detectMissingCheckoutsHandler = asyncHandler(async (_req, res) => {
-    const result = await detectMissingCheckouts();
+const detectMissingCheckoutsHandler = asyncHandler(async (req, res) => {
+    const result = await detectMissingCheckouts(await scope.filterFor(req.user));
     res.json({
         success: true,
         data: result,
@@ -235,7 +246,7 @@ const detectMissingCheckoutsHandler = asyncHandler(async (_req, res) => {
 });
 
 const unassignedShiftsReport = asyncHandler(async (req, res) => {
-    const result = await attendanceService.getUnassignedShiftsReport(req.query);
+    const result = await attendanceService.getUnassignedShiftsReport(await scopedQuery(req));
     res.json({
         success: true,
         data: result,

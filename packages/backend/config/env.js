@@ -61,6 +61,11 @@ if (process.env.NODE_ENV === 'production') {
     }
 }
 
+const syncRateLimitMax = Number(process.env.SYNC_RATE_LIMIT_MAX || 1200);
+if (!Number.isSafeInteger(syncRateLimitMax) || syncRateLimitMax < 1) {
+    throw new Error('SYNC_RATE_LIMIT_MAX must be a positive integer');
+}
+
 const env = {
     port: process.env.PORT || 5000,
     nodeEnv: process.env.NODE_ENV || 'development',
@@ -74,6 +79,7 @@ const env = {
     cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
     loginRateLimitWindowMs: Number(process.env.LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
     loginRateLimitMax: Number(process.env.LOGIN_RATE_LIMIT_MAX || 20),
+    syncRateLimitMax,
     jsonBodyLimit: process.env.JSON_BODY_LIMIT || '2mb',
     syncSecret: process.env.SYNC_SECRET || null,
     attendanceServiceUrl: process.env.ATTENDANCE_SERVICE_URL || 'http://localhost:5001/api',
@@ -85,6 +91,7 @@ const env = {
     chatbotRateLimitMax: Number(process.env.CHATBOT_RATE_LIMIT_MAX || 30),
     ollamaHost: process.env.OLLAMA_HOST || 'http://localhost:11434',
     ollamaModel: process.env.OLLAMA_MODEL || 'qwen2.5:3b',
+    ollamaPreload: !/^(false|0|off)$/i.test(process.env.OLLAMA_PRELOAD?.trim() || ''),
     ollamaNumGpu: process.env.OLLAMA_NUM_GPU !== undefined ? parseInt(process.env.OLLAMA_NUM_GPU, 10) : 0,
     ollamaTimeoutMs: parseInt(process.env.OLLAMA_TIMEOUT_MS || '30000', 10),
     redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',

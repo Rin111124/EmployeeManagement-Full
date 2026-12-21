@@ -65,7 +65,9 @@ const approveDispute = asyncHandler(async (req, res) => {
     const dispute = await attendanceDisputeService.approveDispute(
         req.params.id,
         req.user._id,
-        req.body.review_note
+        req.body.review_note,
+        req.user,
+        req.body.expected_attendance
     );
 
     await auditService.logAction({
@@ -87,7 +89,8 @@ const rejectDispute = asyncHandler(async (req, res) => {
     const dispute = await attendanceDisputeService.rejectDispute(
         req.params.id,
         req.user._id,
-        req.body.review_note
+        req.body.review_note,
+        req.user
     );
 
     await auditService.logAction({

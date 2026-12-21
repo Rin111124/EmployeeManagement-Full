@@ -15,7 +15,11 @@ const {
 } = require('../models');
 const env = require('../config/env');
 const internalPolicyService = require('./internalPolicy.service');
-const chatbotActionService = require('./chatbotAction.service');
+const { retrieve } = require('./hrAgent/policies');
+const { trends } = require('./hrAgent/management');
+const { prepareForm, shouldContinue, isCancel } = require('./hrAgent/forms');
+const { loadSession, saveSession } = require('./hrAgent/session');
+const personalTools = require('./hrAgent/tools');
 const chatbotAnalyticsService = require('./chatbotAnalytics.service');
 
 function getUserRoleLevel(user) {
@@ -310,11 +314,14 @@ function detectIntent(question) {
     if (/(ban la ai|em la ai|may la ai|ten gi|gioi thieu ve minh|who are you|tro ly gi)/.test(text)) return 'bot_info';
     if (/(^|\b)(chao|xin chao|hello|hi|hey|halo|alo|chao buoi|good morning|good afternoon|good evening)($|\b)/i.test(text)) return 'greeting';
 
-    // 3. Thao tác nghiệp vụ có xác nhận (Action Draft)
-    if (
-        /(?:toi muon|muon|tao don|nop don|dang ky|gui don|lap don|khoi tao don|soan don)\s+(?:xin\s+)?(?:nghi phep|nghi|tang ca|ot\b|lam them gio|giai trinh|khieu nai|kien nghi)/i.test(text) ||
-        /(?:toi muon|muon)\s+(?:xin\s+nghi|tang ca|lam them|giai trinh|khieu nai|kien nghi)/i.test(text)
-    ) {
+    if (/\b(quy dinh|thu tuc|huong dan|quy trinh|chinh sach)\b/.test(text) &&
+        /\b(xin nghi|nghi phep|tang ca|giai trinh|kien nghi|khieu nai)\b/.test(text)) return 'policy_query';
+
+    // 3. Only explicit requests may start a draft. Questions about filing stay read-only.
+    if (/\bda dang ky (?:tang ca|ot|lam them) bao nhieu gio\b/.test(text)) return 'overtime_stats';
+    if (!/\b(khong muon|dung tao|lam the nao|nhu the nao|the nao|can gi|co duoc khong)\b/.test(text) &&
+        (/^(?:xin nghi phep|xin nghi om)\b/.test(text) ||
+        /\b(?:muon|tao don|nop don|dang ky|gui don|lap don|khoi tao don|soan don)\s+(?:xin\s+)?(?:nghi phep|nghi|tang ca|ot|lam them|giai trinh|khieu nai|kien nghi|phan anh)\b/.test(text))) {
         return 'action_draft';
     }
 
@@ -322,6 +329,11 @@ function detectIntent(question) {
     if (/(so tay|tai lieu|noi quy|quy dinh|chinh sach|quy trinh|huong dan|dieu khoan|tieu chuan|dong phuc|trang phuc|quy che|giai trinh the nao|xin nghi phep the nao|gio lam viec theo quy dinh)/i.test(text)) {
         return 'policy_query';
     }
+
+    if (/\b(bien dong nhan su|bao cao quan tri|bao cao xu huong|phan tich (nhan su|cham cong|tang ca|chi phi)|bat thuong cham cong|chi phi nhan su|so sanh cong va tang ca)\b/.test(text)) {
+        return 'management_trends';
+    }
+    if (/\b(canh bao quan tri|canh bao cham cong|canh bao nhan su)\b/.test(text)) return 'proactive_alerts';
 
     // 5. Tư vấn & Mô phỏng quyền lợi cá nhân (OT, phép năm, biến động lương)
     if (
@@ -366,7 +378,7 @@ function detectIntent(question) {
     }
 
     // 6. Lịch làm việc và phân ca
-    if (/(lich lam viec|lich truc|lich ca|phan ca|ca truc|ca lam viec|lich lam|ca cua toi|hom nay lam ca nao|tuan nay lam ca nao|ca dem tuan nay|doi lich|lich theo tuan)/i.test(text)) {
+    if (/(lich lam viec|lich truc|lich ca|phan ca|ca truc|ca lam viec|lich lam|(?<!tang )ca cua toi|hom nay lam ca nao|tuan nay lam ca nao|ca dem tuan nay|doi lich|lich theo tuan)/i.test(text)) {
         return 'schedule_stats';
     }
 
@@ -823,7 +835,14 @@ async function getKpiStats(question, currentUser = null) {
 // NHÓM 5: TRA CỨU CHÍNH SÁCH VÀ NỘI QUY (POLICY & CITATIONS)
 // -------------------------------------------------------------
 async function getPolicyQuery(question, currentUser = null) {
-    const citations = internalPolicyService.searchPolicies(question, currentUser);
+    let citations = await retrieve(question, currentUser);
+    // The original hard-coded handbook is demo content, never a production source.
+    if (!citations.length && (process.env.NODE_ENV === 'test' ||
+        (process.env.NODE_ENV !== 'production' && process.env.CHATBOT_DEMO_POLICIES === 'true'))) {
+        citations = internalPolicyService.searchPolicies(question, currentUser).map(item => ({
+            ...item, document_name: '[Mẫu] ' + item.document_name,
+        }));
+    }
     if (!citations || citations.length === 0) {
         return {
             isPolicyQuery: true,
@@ -836,122 +855,6 @@ async function getPolicyQuery(question, currentUser = null) {
         isPolicyQuery: true,
         hasMatch: true,
         citations,
-    };
-}
-
-// -------------------------------------------------------------
-// NHÓM 6: THAO TÁC NGHIỆP VỤ CÓ XÁC NHẬN (CONFIRMED ACTIONS)
-// -------------------------------------------------------------
-async function getActionDraft(question, currentUser = null) {
-    const roleLevel = getUserRoleLevel(currentUser);
-    const employeeId = getEmployeeIdFromUser(currentUser);
-    if (!employeeId) {
-        return {
-            isForbidden: true,
-            message: 'Dạ tài khoản của anh/chị chưa được liên kết với hồ sơ nhân viên trong hệ thống để thực hiện soạn thảo đơn từ nghiệp vụ.',
-        };
-    }
-
-    const text = normalizeText(question);
-    const range = parseTimeRange(question);
-
-    let actionType = 'CREATE_LEAVE_REQUEST';
-    if (/(tang ca|overtime|\bot\b)/i.test(text)) {
-        actionType = 'CREATE_OVERTIME_REQUEST';
-    } else if (/(giai trinh|quen cham cong|sai gio)/i.test(text)) {
-        actionType = 'CREATE_ATTENDANCE_DISPUTE';
-    } else if (/(khieu nai|kien nghi)/i.test(text)) {
-        actionType = 'CREATE_GRIEVANCE';
-    }
-
-    let reason = extractAfterKeyword(question, ['vì', 'vi', 'do', 'bởi vì', 'boi vi', 'lý do', 'ly do']);
-    reason = cleanTerm(reason) || 'Lý do công việc / cá nhân';
-
-    // 1. Đơn nghỉ phép
-    if (actionType === 'CREATE_LEAVE_REQUEST') {
-        const hasDateInText = /(ngay|thang|\d+[\/\-]\d+|hom nay|ngay mai|tuan toi)/i.test(text);
-        if (!hasDateInText) {
-            return {
-                isActionDraft: true,
-                missingInfo: true,
-                message: 'Dạ em có thể hỗ trợ anh/chị chuẩn bị đơn xin nghỉ phép ngay ạ! Anh/chị vui lòng cho em biết: **Ngày bắt đầu, ngày kết thúc và lý do xin nghỉ** nhé! 😊',
-            };
-        }
-
-        const startDate = range.start || new Date();
-        const endDate = range.end || startDate;
-        const totalDays = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / (24 * 3600 * 1000)) + 1);
-
-        const payload = {
-            type: /(om|benh|sick)/i.test(text) ? 'Sick' : /(thai san|maternity)/i.test(text) ? 'Maternity' : 'Annual',
-            start_date: startDate.toISOString().split('T')[0],
-            end_date: endDate.toISOString().split('T')[0],
-            total_days: totalDays,
-            reason,
-        };
-
-        const summary = `Đơn xin nghỉ phép (${payload.type}): Từ ngày ${formatDate(startDate)} đến ngày ${formatDate(endDate)} (${totalDays} ngày). Lý do: "${reason}".`;
-        const draft = chatbotActionService.prepareActionDraft(actionType, currentUser, payload, summary, 'Quản lý phòng ban & HR');
-
-        return {
-            isActionDraft: true,
-            actionDraft: draft,
-        };
-    }
-
-    // 2. Đơn tăng ca
-    if (actionType === 'CREATE_OVERTIME_REQUEST') {
-        const hoursMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:gio|tieng|h)/);
-        const hours = hoursMatch ? Number(hoursMatch[1]) : 2;
-        const workDate = range.start || new Date();
-
-        const payload = {
-            work_date: workDate.toISOString().split('T')[0],
-            hours,
-            type: 'Regular',
-            reason,
-        };
-
-        const summary = `Đăng ký làm thêm giờ (OT): Ngày ${formatDate(workDate)} (${hours} giờ). Lý do: "${reason}".`;
-        const draft = chatbotActionService.prepareActionDraft(actionType, currentUser, payload, summary, 'Quản lý bộ phận');
-
-        return {
-            isActionDraft: true,
-            actionDraft: draft,
-        };
-    }
-
-    // 3. Giải trình chấm công
-    if (actionType === 'CREATE_ATTENDANCE_DISPUTE') {
-        const workDate = range.start || new Date();
-        const payload = {
-            work_date: workDate.toISOString().split('T')[0],
-            dispute_type: 'missing_check_out',
-            reason,
-        };
-
-        const summary = `Giải trình chấm công: Ngày ${formatDate(workDate)}. Nội dung: "${reason}".`;
-        const draft = chatbotActionService.prepareActionDraft(actionType, currentUser, payload, summary, 'Quản lý ca & HR');
-
-        return {
-            isActionDraft: true,
-            actionDraft: draft,
-        };
-    }
-
-    // 4. Kiến nghị / khiếu nại
-    const payload = {
-        title: cleanTerm(extractAfterKeyword(question, ['khiếu nại', 'khieu nai', 'kiến nghị', 'kien nghi', 'về', 've'])) || 'Kiến nghị của nhân viên',
-        category: 'workplace',
-        content: reason,
-        message: reason,
-    };
-    const summary = `Gửi kiến nghị / khiếu nại nhân sự: "${payload.title}". Nội dung: "${reason}".`;
-    const draft = chatbotActionService.prepareActionDraft('CREATE_GRIEVANCE', currentUser, payload, summary, 'Phòng Nhân sự & Công đoàn');
-
-    return {
-        isActionDraft: true,
-        actionDraft: draft,
     };
 }
 
@@ -1934,7 +1837,6 @@ async function runTool(intent, question, currentUser = null, options = {}) {
     if (['greeting', 'thanks', 'goodbye', 'bot_info'].includes(intent)) return { intent, question };
     if (intent === 'help') return getHelpData(currentUser);
     if (intent === 'unclear') return getUnclearData(question, currentUser);
-    if (intent === 'action_draft') return getActionDraft(question, currentUser);
     if (intent === 'policy_query') return getPolicyQuery(question, currentUser);
     if (intent === 'schedule_stats') return getScheduleStats(question, currentUser);
     if (intent === 'request_status') return getRequestStatusStats(question, currentUser);
@@ -1950,10 +1852,12 @@ async function runTool(intent, question, currentUser = null, options = {}) {
     if (intent === 'training_stats') return getTrainingStats(question, currentUser);
     if (intent === 'advanced_filter') return chatbotAnalyticsService.handleAdvancedFilter(question, currentUser);
     if (intent === 'simulate_benefit') return chatbotAnalyticsService.simulatePersonalBenefit(question, currentUser);
+    if (intent === 'management_trends') return trends(normalizeText(question), currentUser);
     if (intent === 'proactive_alerts') return chatbotAnalyticsService.getManagementAlerts(currentUser);
     if (intent === 'outstanding_employees') return chatbotAnalyticsService.getOutstandingEmployees(question, currentUser, { range: parseTimeRange(question) });
     if (intent === 'department_comparison') return chatbotAnalyticsService.getDepartmentComparison(question, currentUser, { range: parseTimeRange(question) });
-    return getOverview(currentUser);
+    if (intent === 'overview') return getOverview(currentUser);
+    return getUnclearData(question, currentUser);
 }
 
 function getUnclearData(question, currentUser = null) {
@@ -1970,6 +1874,9 @@ function getHelpData(currentUser = null) {
     if (roleLevel === 'EMPLOYEE') {
         return {
             examples: [
+                'Tổng hợp công, phép và tăng ca của tôi tháng này',
+                'So sánh công, phép và tăng ca của tôi tháng này với tháng trước',
+                'Tôi cần xử lý gì tháng này?',
                 'Hôm nay tôi đã chấm công chưa?',
                 'Lịch làm việc tuần này của tôi',
                 'Hôm nay tôi làm ca nào?',
@@ -2090,7 +1997,7 @@ function isLocalOrPrivateHost(hostUrl) {
 
         // Docker / Container internal names
         if (
-            hostname === 'host.docker.internal' ||
+            hostname === 'ollama' || hostname === 'host.docker.internal' ||
             hostname.endsWith('.internal') ||
             hostname.endsWith('.local') ||
             hostname.endsWith('.lan')
@@ -2146,6 +2053,22 @@ function getProviderOrder() {
     }
     // Mọi provider khác đều bị ép về ollama (bao gồm cả gemini/openai cấu hình nhầm)
     return ['ollama', 'offline'];
+}
+
+// One background load per server start. Never send an employee prompt or follow a redirect.
+async function preloadOllama() {
+    if (!env.ollamaPreload || getProviderOrder()[0] !== 'ollama' || !isLocalOrPrivateHost(env.ollamaHost)) {
+        return false;
+    }
+    const host = env.ollamaHost.replace(/\/+$/, '');
+    const { data } = await axios.post(host + '/api/generate', {
+        model: env.ollamaModel, prompt: '', stream: false, options: { num_gpu: env.ollamaNumGpu },
+    }, {
+        proxy: false, maxRedirects: 0, maxContentLength: 32768, timeout: 30000,
+        signal: AbortSignal.timeout(30000),
+    });
+    if (!data?.done || data.error) throw new Error('Ollama did not finish loading');
+    return true;
 }
 
 async function askOllama(question, intent, data, history = [], currentUser = null) {
@@ -2519,9 +2442,9 @@ function fallbackAnswer(intent, data, question = '') {
         });
 
         return [
-            `Dạ thưa anh/chị, căn cứ theo **Quy định và Chính sách nội bộ đã được ban hành**, em xin trích dẫn thông tin liên quan như sau:`,
+            'Đoạn tài liệu phù hợp với câu hỏi của bạn',
             sections.join('\n\n---\n\n'),
-            `💡 *Lưu ý:* Mọi chính sách trên đều được trích xuất nguyên văn từ tài liệu nội bộ đã phê duyệt. Anh/chị có thể liên hệ phòng Nhân sự (HR) nếu cần hỗ trợ thêm nhé! 😊`,
+            'Hãy đối chiếu văn bản đầy đủ với phòng Nhân sự khi cần.',
         ].join('\n\n');
     }
 
@@ -2529,14 +2452,8 @@ function fallbackAnswer(intent, data, question = '') {
         if (data.missingInfo) {
             return data.message;
         }
-        const d = data.actionDraft;
-        return [
-            `Dạ thưa anh/chị, em đã chuẩn bị sẵn nội dung **${d.action_title}** như sau:`,
-            `📋 **Tóm tắt yêu cầu:**\n${d.summary}`,
-            `👤 **Cấp có thẩm quyền phê duyệt:** **${d.recipient}**`,
-            `⏳ **Thời hạn xác nhận:** 15 phút`,
-            `Anh/chị vui lòng kiểm tra lại kỹ nội dung trên. Để gửi đơn chính thức, anh/chị bấm vào nút **"Xác nhận gửi đơn"** bên dưới nhé! ✨\n*(Em cam kết không tự ý phê duyệt hay sửa đổi dữ liệu nếu chưa có sự xác nhận của anh/chị)*`,
-        ].join('\n\n');
+        return 'Đã soạn **' + data.actionDraft.action_title +
+            '**. Bạn có thể sửa hoặc hủy bản nháp. Kiểm tra thông tin bên dưới trước khi chọn **Xác nhận gửi đơn**.';
     }
 
     if (intent === 'advanced_filter') {
@@ -2635,7 +2552,8 @@ function fallbackAnswer(intent, data, question = '') {
             `⏰ **Nhân viên có nguy cơ vi phạm chuyên cần (Đi muộn >= 3 lần):**\n${lateSection}`,
             `📑 **Hợp đồng lao động sắp đến hạn trong 30 ngày:**\n${contractSection}`,
             `📋 **Đơn từ đang chờ phê duyệt:**\n- 🏖️ ${data.pendingLeaves} đơn xin nghỉ phép\n- ⏱️ ${data.pendingOvertime} đơn đăng ký tăng ca (OT)`,
-            `💡 Quản lý và HR có thể sớm xử lý các trường hợp trên để đảm bảo vận hành ổn định nhé ạ!`,
+            'Phạm vi ' + data.scope + ' · ' + data.pendingReviews + ' lượt chờ rà soát, ' + data.missing + ' bản công thiếu giờ ra trong tháng.',
+            'Đối chiếu lịch ca và đơn giải trình trước khi chốt công.',
         ].join('\n\n');
     }
 
@@ -3146,247 +3064,133 @@ function fallbackAnswer(intent, data, question = '') {
     ].join('\n\n');
 }
 
+// Both /ask and /stream share the same tool selection, authorization and memory.
+async function prepareTurn(question, currentUser, options) {
+    const history = Array.isArray(options.history) ? options.history : [];
+    const text = normalizeText(question.trim());
+    let intent = detectIntent(question);
+    const session = currentUser?._id || currentUser?.id
+        ? await loadSession(currentUser, options.sessionId)
+        : { tools: [], form: null };
+    const continuing = shouldContinue(session.form, question, intent);
+    const followUp = intent === 'unclear' && (/^(?:the |vay )?con (?:cua |ve )/.test(text) || /^(?:(?:the |vay )?con )?(?:hom qua|hom nay|ngay mai|tuan truoc|tuan nay|thang truoc|thang nay|nam nay|thang \d{1,2}(?:[/-]\d{4})?|ngay \d+[/\-]\d+)(?: thi sao| thi nhu the nao)?[?!.]*$/.test(text));
+    const offline = getProviderOrder()[0] === 'offline';
+    let planner = 'rules';
+    let plannerMs = 0;
+    let plan = [];
+    let data;
+    if (intent === 'action_draft' || continuing || isCancel(question)) {
+        intent = 'action_draft';
+        data = await prepareForm(question, currentUser, session, continuing);
+        plan = [data.cancelled ? 'cancel_draft' : data.actionDraft?.action_type || 'collect_details'];
+    } else {
+        const reportFollowUp = personalTools.reportFollowUp(text, session);
+        if (reportFollowUp) {
+            plan = reportFollowUp.tools;
+        } else if (followUp) {
+            if (/thang/.test(text) && session.tools.length && session.tools.every(name => personalTools.names.includes(name))) {
+                plan = session.tools;
+            } else {
+                const priorUser = [...history].reverse().find(message => message.role === 'user');
+                const previous = session.tools[0] || (priorUser && detectIntent(priorUser.content));
+                if (previous && !personalTools.names.includes(previous) && !['action_draft', 'greeting', 'thanks', 'goodbye', 'unclear', 'help', 'bot_info'].includes(previous)) {
+                    intent = previous;
+                }
+            }
+        }
+        const personal = !/\b(toan cong ty|nhan vien khac|phong ban|bo phan|cua ho|cua ban|cong ty|nhom|phong toi|dong nghiep)\b/.test(text);
+        const monthly = !/\b(hom nay|hom qua|tuan|ngay mai|nam nay|thang sau|quy \d|\d{1,2}\/\d{1,2}\/\d{4})\b/.test(text);
+        const personalComparison = personalTools.isComparison(text) &&
+            ['department_comparison', 'management_trends'].includes(intent) &&
+            /\b(cua toi|cua minh|ca nhan|cua em)\b/.test(text) &&
+            !/\b(quan tri|nhan su|nhan vien|luong|chi phi|xep hang)\b/.test(text);
+        if (!plan.length && personal && monthly && (personalComparison ||
+            ['unclear', 'overview', 'attendance_stats', 'leave_stats', 'overtime_stats'].includes(intent))) {
+            plan = personalTools.personalPlan(text);
+            // Unrecognized personal phrasing goes to the local model, without history or HR data.
+            if (!plan.length && intent === 'unclear' && !offline && isLocalOrPrivateHost(env.ollamaHost) &&
+                /\b(toi|minh|em|ca nhan|my)\b/.test(text)) {
+                const start = Date.now();
+                try {
+                    plan = await personalTools.selectTools(question, {
+                        host: env.ollamaHost.replace(/\/+$/, ''), model: env.ollamaModel,
+                        timeout: Math.min(env.ollamaTimeoutMs, 12000), numGpu: env.ollamaNumGpu,
+                    });
+                    planner = plan.length ? 'ollama' : 'clarify';
+                } catch {
+                    planner = 'fallback';
+                }
+                plannerMs = Date.now() - start;
+            }
+        }
+        if (plan.length) {
+            intent = 'personal_report';
+            data = await personalTools.runPersonalTools(plan, currentUser, text, reportFollowUp?.anchor);
+        } else {
+            plan = [intent];
+            data = await runTool(intent, question, currentUser, options);
+            if (intent === 'overview') data.system_overview = { ...data };
+        }
+        // An unrelated question closes the old form. A stale submit button cannot send it.
+        if (session.id) await saveSession(session, data.isForbidden || data.isInvalidDate ? [] : plan, {
+            period: intent === 'personal_report' ? data.period : null,
+        });
+    }
+
+    const result = sanitizeResponsePayload(data, currentUser);
+    result.agent = { planner, tools: plan, planner_ms: plannerMs };
+    const controlled = ['action_draft', 'personal_report', 'unclear', 'policy_query', 'payroll_stats', 'management_trends', 'proactive_alerts'].includes(intent);
+    return { intent, data: result, history, offline, controlled };
+}
+
+function staticTurnAnswer(intent, data, question) {
+    if (data.isForbidden || data.isInvalidDate || data.cancelled || intent === 'personal_report' || intent === 'management_trends') return data.message;
+    return fallbackAnswer(intent, data, question);
+}
+
 async function answerQuestion(question, currentUser = null, options = {}) {
-    const startTime = Date.now();
-    let intent = detectIntent(question);
-    const history = Array.isArray(options.history) ? options.history : [];
+    const started = Date.now();
+    const { intent, data, history, offline, controlled } = await prepareTurn(question, currentUser, options);
+    const prepared = Date.now();
+    const timings = { db_ms: prepared - started - data.agent.planner_ms, llm_ms: data.agent.planner_ms, total_ms: 0 };
+    const { onMetadata, onToken, onDone, abortCheck } = options;
+    let provider = data.isForbidden ? 'policy:protected' : offline ? 'offline:database' : 'database';
+    let answer;
+    let streamed = false;
 
-    // Hỗ trợ câu hỏi nối tiếp (Multi-turn Follow-up Context Carry-Over):
-    // Ví dụ: Lượt trước hỏi lương cá nhân hoặc chấm công, lượt sau hỏi "còn tháng trước?", "hôm qua thì sao?"
-    if (intent === 'unclear' && history.length > 0) {
-        const text = normalizeText(question);
-        const isFollowUp =
-            /^(con|the con|con ve|the con ve|vay con)\s+/i.test(text) ||
-            /^(con\s+)?(hom qua|tuan truoc|thang truoc|thang nay|nam nay|hom nay|ngay mai|tuan nay)(\s+thi sao|\s+thi nhu the nao|\?)?$/i.test(text.trim()) ||
-            /^(con\s+)?thang\s+\d+(\s+thi sao|\?)?$/i.test(text.trim()) ||
-            /^(con\s+)?ngay\s+\d+[\/\-]\d+(\s+thi sao|\?)?$/i.test(text.trim());
-
-        if (isFollowUp) {
-            for (let i = history.length - 1; i >= 0; i--) {
-                const prev = history[i];
-                const candidateIntent = prev.intent || (prev.role === 'user' ? detectIntent(prev.content) : null);
-                if (candidateIntent && !['greeting', 'thanks', 'goodbye', 'unclear', 'help', 'bot_info'].includes(candidateIntent)) {
-                    intent = candidateIntent;
-                    break;
-                }
+    if (!offline && !controlled && !data.isForbidden && !data.isInvalidDate) {
+        if (onToken) {
+            let partial = '';
+            try {
+                onMetadata?.({ intent, data, provider: 'ollama', timings });
+                provider = await streamOllama(question, intent, data, history, token => {
+                    partial += token;
+                    onToken(token);
+                }, abortCheck, currentUser);
+                answer = partial;
+                streamed = Boolean(partial);
+            } catch {
+                provider = 'offline:database';
             }
+        } else {
+            const response = await askConfiguredModel(question, intent, data, history, currentUser);
+            answer = response.answer;
+            provider = response.provider;
         }
+        timings.llm_ms += Date.now() - prepared;
     }
-
-    const dbStart = Date.now();
-    const rawData = await runTool(intent, question, currentUser, options);
-    const dbDurationMs = Date.now() - dbStart;
-
-    if (intent === 'overview') {
-        rawData.system_overview = { ...rawData };
+    if (!answer) answer = staticTurnAnswer(intent, data, question);
+    const result = { answer, intent, data, provider, timings };
+    if (!streamed && !abortCheck?.()) {
+        onMetadata?.(result);
+        onToken?.(answer);
     }
-
-    const data = sanitizeResponsePayload(rawData, currentUser);
-
-    if (data.isForbidden || data.isInvalidDate) {
-        return {
-            answer: data.message,
-            intent,
-            data,
-            provider: data.isForbidden ? 'policy:protected' : 'database',
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: 0,
-                total_ms: Date.now() - startTime,
-            },
-        };
-    }
-
-    const isOfflineConfigured = String(env.chatbotProvider || '').toLowerCase() === 'offline';
-
-    // Chế độ Offline thuần túy (dành cho môi trường Test hoặc khi tắt mô hình AI)
-    if (isOfflineConfigured) {
-        return {
-            answer: fallbackAnswer(intent, data, question),
-            intent,
-            data,
-            provider: 'offline:database',
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: 0,
-                total_ms: Date.now() - startTime,
-            },
-        };
-    }
-
-    const llmStart = Date.now();
-    try {
-        const result = await askConfiguredModel(question, intent, data, history, currentUser);
-        const llmDurationMs = Date.now() - llmStart;
-        return {
-            answer: result.answer || fallbackAnswer(intent, data, question),
-            intent,
-            data,
-            provider: result.provider,
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: llmDurationMs,
-                total_ms: Date.now() - startTime,
-            },
-        };
-    } catch (error) {
-        console.warn(`[CHATBOT_FALLBACK] LLM service unavailable (${error.message}). Serving via database.`);
-        const llmDurationMs = Date.now() - llmStart;
-        return {
-            answer: fallbackAnswer(intent, data, question),
-            intent,
-            data,
-            provider: 'fallback',
-            warning: 'Local LLM is currently unavailable; served via internal database engine.',
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: llmDurationMs,
-                total_ms: Date.now() - startTime,
-            },
-        };
-    }
+    timings.total_ms = Date.now() - started;
+    if (!abortCheck?.()) onDone?.(result);
+    return result;
 }
 
-async function streamAnswerQuestion(question, currentUser = null, options = {}) {
-    const startTime = Date.now();
-    let intent = detectIntent(question);
-    const history = Array.isArray(options.history) ? options.history : [];
-    const { onMetadata, onToken, onDone, onError, abortCheck } = options;
-
-    if (intent === 'unclear' && history.length > 0) {
-        const text = normalizeText(question);
-        const isFollowUp =
-            /^(con|the con|con ve|the con ve|vay con)\s+/i.test(text) ||
-            /^(con\s+)?(hom qua|tuan truoc|thang truoc|thang nay|nam nay|hom nay|ngay mai|tuan nay)(\s+thi sao|\s+thi nhu the nao|\?)?$/i.test(text.trim()) ||
-            /^(con\s+)?thang\s+\d+(\s+thi sao|\?)?$/i.test(text.trim()) ||
-            /^(con\s+)?ngay\s+\d+[\/\-]\d+(\s+thi sao|\?)?$/i.test(text.trim());
-
-        if (isFollowUp) {
-            for (let i = history.length - 1; i >= 0; i--) {
-                const prev = history[i];
-                const candidateIntent = prev.intent || (prev.role === 'user' ? detectIntent(prev.content) : null);
-                if (candidateIntent && !['greeting', 'thanks', 'goodbye', 'unclear', 'help', 'bot_info'].includes(candidateIntent)) {
-                    intent = candidateIntent;
-                    break;
-                }
-            }
-        }
-    }
-
-    const dbStart = Date.now();
-    const rawData = await runTool(intent, question, currentUser, options);
-    const dbDurationMs = Date.now() - dbStart;
-
-    if (intent === 'overview') {
-        rawData.system_overview = { ...rawData };
-    }
-
-    const data = sanitizeResponsePayload(rawData, currentUser);
-
-    if (data.isForbidden || data.isInvalidDate) {
-        const resObj = {
-            answer: data.message,
-            intent,
-            data,
-            provider: data.isForbidden ? 'policy:protected' : 'database',
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: 0,
-                total_ms: Date.now() - startTime,
-            },
-        };
-        if (onMetadata) onMetadata(resObj);
-        if (onToken) onToken(data.message);
-        if (onDone) onDone(resObj);
-        return resObj;
-    }
-
-    const isOfflineConfigured = String(env.chatbotProvider || '').toLowerCase() === 'offline';
-
-    async function streamStaticText(text, provider) {
-        const resObj = {
-            answer: text,
-            intent,
-            data,
-            provider,
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: 0,
-                total_ms: Date.now() - startTime,
-            },
-        };
-        if (onMetadata) onMetadata(resObj);
-
-        const words = text.match(/\S+\s*/g) || [text];
-        for (const word of words) {
-            if (abortCheck && abortCheck()) break;
-            if (onToken) onToken(word);
-            await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        resObj.timings.total_ms = Date.now() - startTime;
-        if (onDone) onDone(resObj);
-        return resObj;
-    }
-
-    if (isOfflineConfigured) {
-        const staticText = fallbackAnswer(intent, data, question);
-        return streamStaticText(staticText, 'offline:database');
-    }
-
-    const llmStart = Date.now();
-    const provider = String(env.chatbotProvider || 'ollama').toLowerCase();
-
-    try {
-        let streamFn = null;
-        let activeProvider = provider;
-
-        // Chỉ sử dụng Ollama (air-gapped). Bỏ qua provider=gemini/openai nếu cấu hình sai.
-        streamFn = streamOllama;
-        activeProvider = 'ollama';
-
-        let accumulated = '';
-        if (onMetadata) {
-            onMetadata({
-                intent,
-                data,
-                provider: activeProvider,
-                timings: { db_ms: dbDurationMs, llm_ms: 0, total_ms: 0 },
-            });
-        }
-
-        const modelUsed = await streamFn(
-            question,
-            intent,
-            data,
-            history,
-            (token) => {
-                accumulated += token;
-                if (onToken) onToken(token);
-            },
-            abortCheck,
-            currentUser
-        );
-
-        const llmDurationMs = Date.now() - llmStart;
-        const resObj = {
-            answer: accumulated || fallbackAnswer(intent, data, question),
-            intent,
-            data,
-            provider: modelUsed || activeProvider,
-            timings: {
-                db_ms: dbDurationMs,
-                llm_ms: llmDurationMs,
-                total_ms: Date.now() - startTime,
-            },
-        };
-        if (onDone) onDone(resObj);
-        return resObj;
-    } catch (llmErr) {
-        console.warn(`[CHATBOT_STREAM_FALLBACK] LLM streaming failed (${llmErr.message}). Fallback to offline database.`);
-        const staticText = fallbackAnswer(intent, data, question);
-        return streamStaticText(staticText, 'fallback');
-    }
-}
+const streamAnswerQuestion = answerQuestion;
 
 async function getOperationalStatus(currentUser = null) {
     const configuredProvider = String(env.chatbotProvider || 'ollama').toLowerCase();
@@ -3398,7 +3202,7 @@ async function getOperationalStatus(currentUser = null) {
     let resolvedModel = preferredModel;
 
     // Hệ thống chỉ sử dụng Ollama (air-gapped). Các branch gemini/openai bị loại bỏ.
-    if (!isOffline) {
+    if (!isOffline && isLocalOrPrivateHost(host)) {
         try {
             const res = await axios.get(`${host}/api/tags`, { timeout: 1500 });
             isOllamaAlive = Boolean(res.data?.models);
@@ -3417,10 +3221,11 @@ async function getOperationalStatus(currentUser = null) {
     const isReady = isOffline || isOllamaAlive;
 
     return {
+        agent: { personal_tools: personalTools.names, confirmation_required: true, session_minutes: 15 },
         status: isReady ? 'ready' : 'degraded',
         configured_provider: configuredProvider,
         active_provider: activeProvider,
-        active_model: isOffline ? 'Internal DB Engine' : resolvedModel,
+        active_model: isOffline || !isOllamaAlive ? 'Internal DB Engine' : resolvedModel,
         mode: isOffline ? 'offline_database' : (isOllamaAlive ? 'local_llm' : 'database_fallback'),
         is_air_gapped: true,
         message: isOffline
@@ -3432,6 +3237,7 @@ async function getOperationalStatus(currentUser = null) {
 }
 
 module.exports = {
+    preloadOllama,
     answerQuestion,
     streamAnswerQuestion,
     getOperationalStatus,

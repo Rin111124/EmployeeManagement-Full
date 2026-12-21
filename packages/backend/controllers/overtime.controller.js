@@ -1,10 +1,16 @@
 
-const { Overtime, Employee } = require('../models');
+const { Overtime } = require('../models');
+const checkOvertime = require('../services/overtimeDuplicates');
+const { requireOvertimeType } = require('../utils/overtime');
+const { startOfDay } = require('../utils/date');
 const { REQUEST_STATUS } = require('../constants/workflow');
 const { AUDIT_ACTIONS } = require('../constants/auditActions');
 const auditService = require('../services/audit.service');
 const asyncHandler = require('../utils/asyncHandler');
 const AppError = require('../utils/AppError');
+
+const guard = require('../services/periodGuard');
+const scope = require('../services/employeeScope');
 
 const overtimeController = {
     createBulk: asyncHandler(async (req, res) => {
@@ -29,7 +35,8 @@ const overtimeController = {
             throw new AppError('Số giờ tăng ca phải lớn hơn 0', 400);
         }
 
-        const results = [];
+        const requestType = requireOvertimeType(type ?? 'Weekday');
+        for (const id of employee_ids) await scope.check(req.user, id, Boolean(auto_approve));
         const status = auto_approve ? REQUEST_STATUS.APPROVED : REQUEST_STATUS.PENDING;
         const reviewed_by = auto_approve ? req.user._id : null;
         const reviewed_at = auto_approve ? new Date() : null;
@@ -40,9 +47,9 @@ const overtimeController = {
             // Chuẩn bị dữ liệu hàng loạt
             const overtimeRecords = employee_ids.map(empId => ({
                 employee_id: new mongoose.Types.ObjectId(empId),
-                work_date: new Date(work_date),
+                work_date: startOfDay(work_date),
                 hours: Number(hours),
-                type: type || 'Weekday',
+                type: requestType,
                 reason: reason || 'Ghi nhận hàng loạt',
                 status: status,
                 reviewed_by: reviewed_by,
@@ -52,8 +59,14 @@ const overtimeController = {
                 updatedAt: new Date()
             }));
 
-            // Lưu trực tiếp vào Database để tránh lỗi Validation ẩn của Mongoose
-            const result = await Overtime.insertMany(overtimeRecords);
+            const result = await guard.withLocks(employee_ids, async () => {
+                await checkOvertime(overtimeRecords[0], employee_ids);
+                if (auto_approve) {
+                    for (const id of employee_ids) await guard.assertOpen(id, overtimeRecords[0].work_date);
+                }
+                await guard.assertOwned();
+                return Overtime.insertMany(overtimeRecords);
+            });
 
             // Log audit
             try {
@@ -74,6 +87,7 @@ const overtimeController = {
                 data: result,
             });
         } catch (error) {
+            if (error instanceof AppError) throw error;
             console.error('CRITICAL Bulk Overtime Error:', error);
             res.status(400).json({
                 success: false,

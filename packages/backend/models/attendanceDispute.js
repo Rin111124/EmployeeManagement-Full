@@ -51,6 +51,10 @@ const attendanceDisputeSchema = new Schema(
             default: 'Pending',
             index: true,
         },
+        original_times: {
+            type: new Schema({ check_in: Date, check_out: Date }, { _id: false }),
+            default: undefined,
+        },
         reviewed_by: {
             type: Schema.Types.ObjectId,
             ref: 'User',

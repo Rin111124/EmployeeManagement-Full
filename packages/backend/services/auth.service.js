@@ -83,7 +83,7 @@ async function issueTokenPair(user, context = {}, familyId) {
 
 async function register(payload, context = {}) {
     const employee = await Employee.findById(payload.employee_id);
-    if (!employee) {
+    if (!employee || employee.status !== 'Active') {
         throw new AppError('Employee not found', 404);
     }
 
@@ -117,7 +117,7 @@ async function login({ username, password }, context = {}) {
         .select('+password_hash +login_history')
         .populate('employee_id');
 
-    if (!user || !user.is_active) {
+    if (!user || !user.is_active || user.employee_id?.status !== 'Active') {
         throw new AppError('Invalid username or password', 401);
     }
 
@@ -224,7 +224,7 @@ async function refresh(refreshToken, context = {}) {
     }
 
     const user = await User.findById(payload.sub).populate('employee_id');
-    if (!user || !user.is_active) {
+    if (!user || !user.is_active || user.employee_id?.status !== 'Active') {
         throw new AppError('User is not authorized', 401);
     }
 

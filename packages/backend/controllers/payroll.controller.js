@@ -62,6 +62,7 @@ const generateBulkPayroll = asyncHandler(async (req, res) => {
         month,
         year,
         finalize,
+        include_statutory_deductions: req.body.include_statutory_deductions,
         deduction,
         actorId: req.user._id.toString(),
     });
@@ -198,7 +199,39 @@ const finalizePayroll = asyncHandler(async (req, res) => {
     });
 });
 
+const { Payroll, PayrollAdjustment } = require('../models');
+const guard = require('../services/periodGuard');
+const AppError = require('../utils/AppError');
+const scope = require('../services/employeeScope');
+
+const listAdjustments = asyncHandler(async (req, res) => {
+    const data = await PayrollAdjustment.find({ payroll_id: req.params.id }).sort({ createdAt: -1 }).lean();
+    res.json({ success: true, data });
+});
+
+const requestAdjustment = asyncHandler(async (req, res) => {
+    const payroll = await Payroll.findById(req.params.id);
+    if (!payroll) throw new AppError('Payroll not found', 404);
+    if (payroll.status !== 'Finalized') throw new AppError('Regenerate a draft instead of adjusting it', 409);
+    const data = await payrollService.createPayrollAdjustment({ ...req.body, payroll_id: payroll._id }, req.user._id, req);
+    res.status(201).json({ success: true, data });
+});
+
+function decideAdjustment(approve) {
+    return asyncHandler(async (req, res) => {
+        const row = await PayrollAdjustment.findById(req.params.id);
+        if (!row) throw new AppError('Adjustment not found', 404);
+        await scope.check(req.user, row.employee_id, true);
+        if (String(row.created_by) === String(req.user._id)) throw new AppError('A different reviewer is required', 403);
+        const data = await guard.withLocks([row.employee_id], () => approve
+            ? payrollService.approvePayrollAdjustment(row._id, req.user._id, req)
+            : payrollService.rejectPayrollAdjustment(row._id, req.user._id, req.body.reason, req));
+        res.json({ success: true, data });
+    });
+}
+
 module.exports = {
+    requestAdjustment, listAdjustments, approveAdjustment: decideAdjustment(true), rejectAdjustment: decideAdjustment(false),
     generatePayroll,
     generateBulkPayroll,
     getJobStatus,

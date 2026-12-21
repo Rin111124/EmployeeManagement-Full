@@ -408,6 +408,9 @@ test('admin device sync pushes employees and face embeddings to attendance servi
         face_data: [{ label: 'front', provider: 'kiosk', embedding: [0.5, 0.6, 0.7] }],
     });
 
+    const day = require('../services/attendance.service').workDateFromTimestamp();
+    const shift = await Shift.create({ shift_name: 'Gate', start_time: '22:00', end_time: '06:00', standard_hours: 8 });
+    await ShiftAssignment.create({ employee_id: syncEmployee._id, shift_id: shift._id, work_date: day });
     const originalFetch = global.fetch;
     let capturedRequest;
     global.fetch = async (url, options) => {
@@ -427,12 +430,15 @@ test('admin device sync pushes employees and face embeddings to attendance servi
 
         assert.equal(response.body.status, 'success');
         assert.equal(capturedRequest.url, 'http://attendance.test/api/sync/employees');
-        assert.equal(capturedRequest.options.headers['x-sync-secret'], process.env.SYNC_SECRET);
+        assert.equal(capturedRequest.options.headers['x-sync-secret'], undefined);
+        assert.match(capturedRequest.options.headers['x-sync-signature'], /^[a-f0-9]{64}$/);
 
         const body = JSON.parse(capturedRequest.options.body);
         const synced = body.employees.find((employee) => employee.employee_id === syncEmployee._id.toString());
         assert.ok(synced);
-        assert.deepEqual(synced.face_embedding, [0.5, 0.6, 0.7]);
+        assert.equal(synced.face_embedding, undefined);
+        assert.deepEqual(synced.shift_ends, [{ date: day.toISOString().slice(0, 10), end: new Date(+day + 23 * 3600000).toISOString() }]);
+        assert.deepEqual(require('../utils/cryptoVault').decryptJSON(synced.face_embedding_ciphertext), [0.5, 0.6, 0.7]);
     } finally {
         global.fetch = originalFetch;
     }
@@ -1049,6 +1055,16 @@ test('Phase 2: offline attendance sync is flagged as pending_review and can be r
     assert.equal(syncRes.body.data.review_status, 'pending_review');
     assert.equal(syncRes.body.data.is_offline, true);
 
+    const exit = await request(app)
+        .post('/api/v1/attendance/sync-from-device')
+        .set('x-sync-secret', process.env.SYNC_SECRET)
+        .send({ employee_id: offlineEmployee._id.toString(), check_in: checkInTime.toISOString(),
+            check_out: '2026-06-01T10:00:00.000Z', device_id: 'CAM-OFFLINE-SYNC', is_offline: false })
+        .expect(200);
+    assert.equal(exit.body.data.review_status, 'pending_review');
+    assert.equal(exit.body.data.is_offline, true);
+    assert.equal(exit.body.data.status, 'CheckedOut');
+
     // Admin lists suspicious attendances
     const listRes = await request(app)
         .get('/api/v1/attendance/suspicious')
@@ -1570,6 +1586,9 @@ test('payroll prorates salary from effective contract and blocks finalized regen
         .expect(201);
 
     assert.equal(payroll.body.data.status, 'Finalized');
+    await request(app).patch('/api/v1/payroll/' + payroll.body.data._id)
+        .set(headers).send({ net_salary: 1 }).expect(409);
+    await request(app).delete('/api/v1/payroll/' + payroll.body.data._id).set(headers).expect(409);
     assert.equal(payroll.body.data.basic_salary, 1500);
     assert.equal(payroll.body.data.allowance, 150);
     assert.equal(payroll.body.data.calculation_details.contract_snapshot.coverage.covered_days, 15);
@@ -1943,4 +1962,83 @@ test('generic bulk endpoint returns controlled error when unsupported', async ()
 
     assert.equal(response.body.success, false);
     assert.equal(response.body.message, 'Bulk create not implemented for this resource');
+});
+
+test('Termination disables linked accounts and revokes sessions', async () => {
+    const { RefreshToken, User } = require('../models');
+    const emp = await createEmployee('EMP-ACCESS-001');
+    const user = await User.create({ employee_id: emp._id, username: 'offboarding-test',
+        password_hash: 'not-a-real-account', roles: ['Employee'] });
+    await RefreshToken.create({ user_id: user._id, token_hash: 'old-hash', token_id: 'old-id',
+        family_id: 'old-family', expires_at: new Date(Date.now() + 3600000) });
+    await request(app).patch('/api/v1/employees/' + emp._id).set(authHeader())
+        .send({ status: 'Terminated' }).expect(200);
+    assert.equal((await User.findById(user._id)).is_active, false);
+    assert.ok((await RefreshToken.findOne({ user_id: user._id })).revoked_at);
+});
+
+test('A manager cannot run company payroll or open another employee’s payslip', async () => {
+    const { Payroll } = require('../models');
+    const employee = await createEmployee('EMP-PAY-MGR');
+    const manager = await User.create({ employee_id: employee._id, username: 'payroll-manager',
+        password_hash: 'not-a-real-account', roles: ['Manager'] });
+    const token = jwt.sign({ sub: String(manager._id), type: 'access', roles: manager.roles }, env.jwtSecret);
+    const headers = { Authorization: 'Bearer ' + token };
+    const other = await Payroll.create({ employee_id: adminEmployeeId, month: 11, year: 2030,
+        basic_salary: 2_000_000, net_salary: 2_000_000 });
+    await request(app).post('/api/v1/payroll/generate-all').set(headers)
+        .send({ year: 2030, month: 11 }).expect(403);
+    await request(app).post('/api/v1/payroll/' + other._id + '/finalize').set(headers).expect(403);
+    await request(app).get('/api/v1/payroll/' + other._id).set(headers).expect(403);
+});
+
+async function reviewerAccount(name, role, department) {
+    const profile = await createEmployee('SCOPE-' + name, { department });
+    const user = await User.create({ employee_id: profile._id, username: name,
+        password_hash: 'not-a-real-account', roles: [role] });
+    const token = jwt.sign({ sub: String(user._id), type: 'access', roles: user.roles }, env.jwtSecret);
+    return { profile, headers: { Authorization: 'Bearer ' + token } };
+}
+
+test('Manager scope applies to approval, list, CRUD, bulk, self and unassigned departments', async () => {
+    const { LeaveRequest } = require('../models');
+    const { headers, profile } = await reviewerAccount('supervisor', 'Manager', 'Dept X');
+    const unassigned = await reviewerAccount('unassigned', 'Manager');
+    const assigned = await createEmployee('SCOPE-MEMBER', { department: 'Dept X' });
+    const other = await createEmployee('SCOPE-OTHER', { department: 'Dept Y' });
+    const [mine, allowed, denied] = await Promise.all([profile, assigned, other].map(p =>
+        LeaveRequest.create({ employee_id: p._id, type: 'Annual', start_date: '2031-01-06', end_date: '2031-01-06', total_days: 1 })));
+    const base = '/api/v1/leave-requests';
+    const review = (row, actor) => request(app).post(base + '/' + row._id + '/approve').set(actor).send({});
+    await review(mine, headers).expect(403);
+    await review(denied, headers).expect(403);
+    await review(allowed, unassigned.headers).expect(403);
+    await review(allowed, headers).expect(200);
+    await request(app).get(base + '/' + denied._id).set(headers).expect(403);
+    await request(app).delete(base + '/' + denied._id).set(headers).expect(403);
+    const list = await request(app).get(base).set(headers).expect(200);
+    assert.equal(list.body.data.items.length, 2);
+    await request(app).post('/api/v1/overtime/bulk').set(headers)
+        .send({ employee_ids: [assigned._id, other._id], work_date: '2031-01-06', hours: 2 }).expect(403);
+    const record = await Attendance.create({ employee_id: other._id, work_date: '2031-01-06', review_status: 'pending_review' });
+    await request(app).patch('/api/v1/attendance/' + record._id + '/review').set(headers).send({ decision: 'rejected' }).expect(403);
+    await review(denied, authHeader()).expect(200);
+});
+
+test('Closed payroll correction API separates requester and two approvers', async () => {
+    const { Payroll } = require('../models');
+    const employee = await createEmployee('ADJUST-TARGET');
+    const first = await reviewerAccount('adj-reviewer1', 'HR');
+    const second = await reviewerAccount('adj-reviewer2', 'HR');
+    const payroll = await Payroll.create({ employee_id: employee._id, month: 2, year: 2031, status: 'Finalized',
+        basic_salary: 2000000, net_salary: 2000000 });
+    const base = '/api/v1/payroll/' + payroll._id + '/adjustments';
+    const created = await request(app).post(base).set(authHeader()).send({ amount: 150000, reason: 'Missed time' }).expect(201);
+    const action = '/api/v1/payroll/adjustments/' + created.body.data._id + '/approve';
+    await request(app).post(action).set(authHeader()).expect(403);
+    await request(app).post(action).set(first.headers).expect(200);
+    await request(app).post(action).set(first.headers).expect(403);
+    await request(app).post(action).set(second.headers).expect(200);
+    assert.equal((await Payroll.findById(payroll._id)).net_salary, 2150000);
+    assert.equal((await request(app).get(base).set(authHeader()).expect(200)).body.data[0].status, 'Approved');
 });

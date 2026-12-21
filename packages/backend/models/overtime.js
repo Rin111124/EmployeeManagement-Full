@@ -1,5 +1,6 @@
 ﻿const mongoose = require('mongoose');
 const { REQUEST_STATUS } = require('../constants/workflow');
+const { overtimeType } = require('../utils/overtime');
 
 const { Schema } = mongoose;
 
@@ -24,6 +25,13 @@ const overtimeSchema = new Schema(
             type: String,
             required: true,
             trim: true,
+            set: value => overtimeType(value) ?? value,
+            // Hydration skips setters. Pending legacy rows must remain cancellable
+            // or rejectable, including imports with an unrecognized type.
+            validate(value) {
+                return Boolean(overtimeType(value)) || (this.isNew === false && !this.isModified('type') &&
+                    [REQUEST_STATUS.CANCELLED, REQUEST_STATUS.REJECTED].includes(this.status));
+            },
         },
         status: {
             type: String,
@@ -53,6 +61,13 @@ const overtimeSchema = new Schema(
     {
         timestamps: true,
         collection: 'overtime',
+        // Older records remain untouched when listed in the web and Expo apps.
+        toJSON: {
+            transform(_doc, row) {
+                if (row.type) row.type = overtimeType(row.type) ?? row.type;
+                return row;
+            },
+        },
     }
 );
 

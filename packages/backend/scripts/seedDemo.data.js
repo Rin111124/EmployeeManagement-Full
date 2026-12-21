@@ -1,25 +1,17 @@
 const { REQUEST_STATUS } = require('../constants/workflow');
-
-function daysAgo(days) {
-    return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-}
-
-function startOfDay(date) {
-    const value = new Date(date);
-    value.setHours(0, 0, 0, 0);
-    return value;
-}
+const { startOfDay } = require('../utils/date');
 
 function atTime(date, hours, minutes) {
-    const value = new Date(date);
-    value.setHours(hours, minutes, 0, 0);
+    const value = startOfDay(date);
+    value.setUTCHours(hours - 7, minutes, 0, 0);
     return value;
 }
 
-function buildDemoSeedData() {
-    const baseDate = new Date();
-    const currentYear = baseDate.getFullYear();
-    const currentMonth = baseDate.getMonth() + 1;
+function buildDemoSeedData(now = new Date()) {
+    const baseDate = startOfDay(now);
+    const daysAgo = days => new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const currentYear = baseDate.getUTCFullYear();
+    const currentMonth = baseDate.getUTCMonth() + 1;
     const previousMonth = currentMonth === 1 ? 12 : currentMonth - 1;
     const previousYear = currentMonth === 1 ? currentYear - 1 : currentYear;
 
@@ -234,11 +226,15 @@ function buildDemoSeedData() {
     ];
 
     const overtime = [
-        { employee_code: 'EMP001', work_date: startOfDay(daysAgo(1)), hours: 2, type: 'Weekday Overtime', status: REQUEST_STATUS.APPROVED, reason: 'Urgent line inspection', review_note: 'Approved for production support' },
-        { employee_code: 'EMP003', work_date: startOfDay(daysAgo(2)), hours: 1.5, type: 'Night Shift Extension', status: REQUEST_STATUS.APPROVED, reason: 'Machine calibration', review_note: 'Approved by maintenance lead' },
-        { employee_code: 'EMP004', work_date: startOfDay(daysAgo(3)), hours: 3, type: 'Weekend Overtime', status: REQUEST_STATUS.PENDING, reason: 'Training prep' },
-        { employee_code: 'EMP006', work_date: startOfDay(daysAgo(4)), hours: 2.5, type: 'System Upgrade', status: REQUEST_STATUS.APPROVED, reason: 'Server maintenance window', review_note: 'Approved by IT manager' },
-    ];
+        { employee_code: 'EMP001', work_date: startOfDay(daysAgo(1)), hours: 2, status: REQUEST_STATUS.APPROVED, reason: 'Urgent line inspection', review_note: 'Approved for production support' },
+        { employee_code: 'EMP003', work_date: startOfDay(daysAgo(2)), hours: 1.5, status: REQUEST_STATUS.APPROVED, reason: 'Night Shift Extension: Machine calibration', review_note: 'Approved by maintenance lead' },
+        { employee_code: 'EMP004', work_date: startOfDay(daysAgo(3)), hours: 3, status: REQUEST_STATUS.PENDING, reason: 'Training prep' },
+        { employee_code: 'EMP006', work_date: startOfDay(daysAgo(4)), hours: 2.5, status: REQUEST_STATUS.APPROVED, reason: 'System Upgrade: Server maintenance window', review_note: 'Approved by IT manager' },
+    ].map(record => ({
+        ...record,
+        // Match the demo payroll's 176-hour calendar, with no seeded holidays.
+        type: [0, 6].includes(record.work_date.getUTCDay()) ? 'Weekend' : 'Weekday',
+    }));
 
     const leaveRequests = [
         { employee_code: 'EMP002', type: 'Annual Leave', start_date: startOfDay(daysAgo(10)), end_date: startOfDay(daysAgo(8)), total_days: 3, status: REQUEST_STATUS.APPROVED, reason: 'Family trip', review_note: 'Approved in advance' },
