@@ -1,9 +1,12 @@
+import type { AttendanceRecord } from '@/types/records';
+import { type ApiError } from '@/lib/apiError';
 import React, { useState } from 'react';
 import { Clock, X } from 'lucide-react';
 import { useUpdateAttendance } from '../hooks/useAttendance';
+import toast from '../lib/toast';
 
 interface CheckoutModalProps {
-    record: any;
+    record: AttendanceRecord;
     onClose: () => void;
 }
 
@@ -13,23 +16,27 @@ export default function CheckoutModal({ record, onClose }: CheckoutModalProps) {
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        
+
         // Combine local date and time input
         const date = new Date(record.work_date);
         // Using en-CA locale gives YYYY-MM-DD in local time
-        const datePart = date.toLocaleDateString('en-CA'); 
+        const datePart = date.toLocaleDateString('en-CA');
         const fullCheckOut = new Date(`${datePart}T${checkOutTime}:00`);
 
-        updateAttendance({ 
-            id: record._id, 
-            payload: { check_out: fullCheckOut.toISOString() } 
+        updateAttendance({
+            id: record._id,
+            payload: { check_out: fullCheckOut.toISOString() }
         }, {
             onSuccess: () => {
                 onClose();
                 window.location.reload();
             },
-            onError: (err: any) => {
-                alert(err?.response?.data?.message || 'Failed to update record');
+            onError: (err: ApiError) => {
+                const data = err?.response?.data || err?.response || err?.data;
+                const msg = (data?.details && Array.isArray(data.details))
+                    ? data.details.map((d) => `${d.field ? d.field + ': ' : ''}${d.message}`).join('; ')
+                    : (data?.message || err?.message || 'Failed to update record');
+                toast(msg);
             }
         });
     };
@@ -57,8 +64,8 @@ export default function CheckoutModal({ record, onClose }: CheckoutModalProps) {
                             </div>
                             <div className="flex-1">
                                 <label className="block text-[10px] font-black text-outline uppercase tracking-wider mb-1">Check-out Time</label>
-                                <input 
-                                    type="time" 
+                                <input
+                                    type="time"
                                     required
                                     value={checkOutTime}
                                     onChange={(e) => setCheckOutTime(e.target.value)}
@@ -69,14 +76,14 @@ export default function CheckoutModal({ record, onClose }: CheckoutModalProps) {
                     </div>
 
                     <div className="flex gap-3 pt-2">
-                        <button 
+                        <button
                             type="button"
                             onClick={onClose}
                             className="flex-1 h-12 rounded-2xl border border-outline-variant/30 text-outline text-xs font-black uppercase tracking-widest hover:bg-surface transition-colors"
                         >
                             Cancel
                         </button>
-                        <button 
+                        <button
                             type="submit"
                             disabled={isPending}
                             className="flex-2 px-8 h-12 bg-secondary text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:opacity-90 transition-opacity shadow-lg shadow-secondary/25 disabled:opacity-50"

@@ -7,7 +7,6 @@ import {
   GraduationCap,
   CalendarDays,
   Settings,
-  HelpCircle,
   LogOut,
   Plus,
   Factory,
@@ -59,7 +58,8 @@ export default function Sidebar() {
     {
       label: t('common:development'),
       items: [
-        { icon: Wallet, label: t('common:payroll'), path: '/payroll' },
+        ...(user?.roles?.some(role => ['Admin', 'HR'].includes(role))
+          ? [{ icon: Wallet, label: t('common:payroll'), path: '/payroll' }] : []),
         { icon: GraduationCap, label: t('common:training'), path: '/training' },
       ]
     },
@@ -69,6 +69,7 @@ export default function Sidebar() {
       label: t('common:overview'),
       items: [
         { icon: UserRound, label: t('common:my_portal'), path: '/me' },
+        { icon: Bot, label: t('common:chatbot'), path: '/chatbot' },
       ],
     },
   ];
@@ -80,34 +81,34 @@ export default function Sidebar() {
   };
 
   return (
-    <aside 
+    <aside
       className={cn(
-        "fixed top-0 left-0 bottom-0 z-[100] bg-white border-r border-outline-variant/30 flex flex-col shrink-0 shadow-xl transition-[width] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)] group/sidebar",
-        "w-[60px] hover:w-[240px]"
+        "portal-rail fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden bg-primary-container text-white",
+        "w-[var(--rail-width)] motion-safe:transition-[width] duration-200"
       )}
     >
       {/* Brand / Logo */}
-      <div className="h-16 flex items-center px-4 overflow-hidden shrink-0">
-        <div className="w-8 h-8 bg-primary-container rounded-lg flex items-center justify-center text-white shrink-0 shadow-sm shadow-primary/20">
+      <div className="h-16 [@media(max-height:800px)]:h-14 flex items-center px-4 gap-3 overflow-hidden shrink-0">
+        <div className="size-9 bg-secondary rounded-xl flex items-center justify-center text-white shrink-0 shadow-sm shadow-primary/20">
           <Factory size={18} />
         </div>
-        <div className="ml-3 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap">
-          <h1 className="font-black text-primary-container text-sm leading-tight">IndustrialHR</h1>
-          <p className="text-[9px] text-outline font-black uppercase tracking-widest">Portal</p>
+        <div className="rail-label whitespace-nowrap">
+          <h1 className="font-extrabold text-white text-base leading-tight">IndustrialHR</h1>
+          <p className="text-[10px] text-blue-200 font-bold uppercase tracking-[0.18em]">Portal</p>
         </div>
       </div>
 
       {/* Quick Action Button (Add) */}
       {!isEmployeeOnly && (
-        <div className="px-3 mb-4 overflow-hidden shrink-0">
+        <div className="px-3.5 my-2 [@media(max-height:800px)]:my-1 overflow-hidden shrink-0">
           <NavLink
             to="/employees"
-            className="flex items-center justify-center w-full h-10 bg-secondary hover:bg-secondary-container text-white rounded-xl transition-all shadow-sm shadow-secondary/20"
+            className="flex items-center justify-center w-full h-10 bg-secondary hover:bg-secondary-container text-white rounded-lg transition-colors"
           >
             <div className="w-8 h-8 flex items-center justify-center shrink-0">
               <Plus size={20} />
             </div>
-            <span className="ml-1 text-xs font-black opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap pr-2">
+            <span className="rail-label text-[13px] font-semibold whitespace-nowrap pr-2">
               {t('common:add_employee')}
             </span>
           </NavLink>
@@ -115,13 +116,13 @@ export default function Sidebar() {
       )}
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 space-y-4 overflow-y-auto overflow-x-hidden scrollbar-hide py-2">
+      <nav className="flex-1 px-3.5 space-y-3 overflow-y-auto overflow-x-hidden py-2">
         {navGroups.map((group, gIdx) => (
           <div key={group.label} className="space-y-1">
             {/* Divider/Label */}
-            <div className="flex items-center h-4 px-2 mb-1">
-              <div className="w-6 h-[1px] bg-outline-variant/30 shrink-0" />
-              <p className="ml-3 text-[9px] font-black text-outline/40 uppercase tracking-[0.2em] opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap">
+            <div className="rail-caption flex items-center h-5 px-2">
+              <div className="rail-rule w-6 h-px bg-white/20 shrink-0" />
+              <p className="rail-label text-[10px] font-bold text-slate-400 uppercase tracking-[.12em] whitespace-nowrap">
                 {group.label}
               </p>
             </div>
@@ -132,21 +133,21 @@ export default function Sidebar() {
                   key={item.path}
                   to={item.path}
                   className={({ isActive }) => cn(
-                    "flex items-center h-10 px-1 rounded-xl text-xs font-bold transition-all group/item overflow-hidden",
+                    "rail-link group/item",
                     isActive
-                      ? "bg-secondary/5 text-secondary"
-                      : "text-outline hover:bg-surface hover:text-primary-container"
+                      ? "bg-blue-400/20 text-white"
+                      : "text-slate-300 hover:bg-white/10 hover:text-white"
                   )}
                 >
                   {({ isActive }) => (
                     <>
                       <div className={cn(
-                        "w-8 h-8 ml-0.5 flex items-center justify-center rounded-lg transition-all shrink-0",
-                        isActive ? "bg-white shadow-sm border border-secondary/10" : "group-hover/item:bg-white"
+                        "size-8 flex items-center justify-center shrink-0",
+                        isActive ? "text-blue-300" : "text-slate-400"
                       )}>
-                        <item.icon size={18} className={cn("transition-colors", isActive ? "text-secondary" : "group-hover/item:text-secondary")} strokeWidth={isActive ? 2.5 : 2} />
+                        <item.icon size={18} className={cn("transition-colors", isActive ? "text-blue-300" : "group-hover/item:text-white")} strokeWidth={isActive ? 2.5 : 2} />
                       </div>
-                      <span className="ml-3 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap">
+                      <span className="rail-label whitespace-nowrap">
                         {item.label}
                       </span>
                     </>
@@ -159,44 +160,44 @@ export default function Sidebar() {
       </nav>
 
       {/* User / Settings Footer */}
-      <div className="p-2 border-t border-outline-variant/20 bg-surface/10 overflow-hidden shrink-0">
+      <div className="px-3.5 py-2 [@media(max-height:800px)]:py-1 border-t border-white/10 overflow-hidden shrink-0">
         {user && (
-          <div className="flex items-center h-12 px-2 mb-2 bg-white/50 rounded-xl border border-outline-variant/10 transition-all">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-primary flex items-center justify-center text-white text-[10px] font-black shrink-0 shadow-md overflow-hidden">
-              {(user as any).employee_id?.avatar ? (
-                <img src={(user as any).employee_id.avatar} className="w-full h-full object-cover" alt={user.username} />
+          <div className="flex items-center h-11 [@media(max-height:800px)]:h-9 px-1 mb-1 gap-2">
+            <div className="w-8 h-8 rounded-full bg-blue-400/30 flex items-center justify-center text-white text-[10px] font-black shrink-0 shadow-md overflow-hidden">
+              {typeof user.employee_id === 'object' && user.employee_id?.avatar ? (
+                <img src={user.employee_id.avatar} className="w-full h-full object-cover" alt={user.username} />
               ) : (
                 user.username.slice(0, 2).toUpperCase()
               )}
             </div>
-            <div className="ml-3 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap min-w-0">
-              <p className="text-[11px] font-black text-primary-container truncate">{user.username}</p>
-              <p className="text-[9px] text-outline truncate font-bold uppercase tracking-tighter">
+            <div className="rail-label whitespace-nowrap min-w-0">
+              <p className="text-[13px] font-bold text-white truncate">{user.username}</p>
+              <p className="text-[11px] text-slate-300 truncate font-medium">
                 {user.roles?.[0] || t('common:member')}
               </p>
             </div>
           </div>
         )}
-        
+
         {!isEmployeeOnly && (
-          <NavLink to="/settings" className="flex items-center h-10 px-1 rounded-xl text-xs font-bold text-outline hover:bg-white hover:text-primary transition-all group/foot">
-            <div className="w-8 h-8 ml-0.5 flex items-center justify-center rounded-lg shrink-0 group-hover/foot:bg-white">
+          <NavLink to="/settings" className="rail-link text-slate-300 hover:bg-white/10 hover:text-white aria-[current=page]:bg-blue-400/20">
+            <div className="size-8 flex items-center justify-center shrink-0">
               <Settings size={18} />
             </div>
-            <span className="ml-3 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap">
+            <span className="rail-label whitespace-nowrap">
               {t('common:settings')}
             </span>
           </NavLink>
         )}
-        
+
         <button
           onClick={handleSignOut}
-          className="w-full flex items-center h-10 px-1 rounded-xl text-xs font-bold text-outline hover:bg-rose-50 hover:text-error transition-all group/out"
+          className="w-full rail-link text-slate-300 hover:bg-white/10 hover:text-rose-300"
         >
-          <div className="w-8 h-8 ml-0.5 flex items-center justify-center rounded-lg shrink-0 group-hover/out:bg-white">
+          <div className="size-8 flex items-center justify-center shrink-0">
             <LogOut size={18} />
           </div>
-          <span className="ml-3 opacity-0 group-hover/sidebar:opacity-100 transition-opacity duration-[120ms] delay-[60ms] whitespace-nowrap">
+          <span className="rail-label whitespace-nowrap">
             {t('common:logout')}
           </span>
         </button>

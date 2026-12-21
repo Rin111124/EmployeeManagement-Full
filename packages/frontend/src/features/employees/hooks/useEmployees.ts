@@ -5,14 +5,14 @@ import { Employee } from '../types';
 
 type EmployeeListPayload = {
     items: Employee[];
-    pagination?: any;
+    pagination?: { page: number; limit: number; total: number; total_pages: number };
 };
 
 type EmployeeListResult = EmployeeListPayload & {
     data: EmployeeListPayload;
 };
 
-export function useEmployees(params: any = {}) {
+export function useEmployees(params: Record<string, unknown> = {}) {
     return useQuery({
         queryKey: ['employees', params],
         queryFn: async () => {
@@ -65,7 +65,7 @@ export function useUpdateEmployee() {
             qc.setQueryData(['employee', id], { ...res, data: updatedEmployee });
 
             // Update employee list cache
-            qc.setQueriesData({ queryKey: ['employees'] }, (old: any) => {
+            qc.setQueriesData({ queryKey: ['employees'] }, (old: EmployeeListResult | undefined) => {
                 if (!old?.items) return old;
                 return {
                     ...old,
@@ -75,7 +75,7 @@ export function useUpdateEmployee() {
                 };
             });
 
-            const currentEmployeeId = (user as any)?.employee_id?._id || (user as any)?.employee_id;
+            const currentEmployeeId = typeof user?.employee_id === 'object' ? user.employee_id?._id : user?.employee_id;
             if (currentEmployeeId && String(currentEmployeeId) === String(id)) {
                 await refreshUser();
             }

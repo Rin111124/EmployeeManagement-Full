@@ -1,38 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { useState, useEffect, ReactNode } from 'react';
 import api from '../lib/api';
+import { asApiError } from '../lib/apiError';
 
-export interface User {
-    _id: string;
-    username: string;
-    employee_id: string;
-    roles: string[];
-    is_active: boolean;
-    created_at: string;
-    two_factor_enabled?: boolean;
-    require_2fa_setup?: boolean;
-}
-
-export interface AuthContextType {
-    user: User | null;
-    isLoading: boolean;
-    isAuthenticated: boolean;
-    login: (username: string, password: string) => Promise<any>;
-    verify2FA: (tempToken: string, code: string) => Promise<any>;
-    register: (data: RegisterData) => Promise<void>;
-    logout: () => Promise<void>;
-    refreshAccessToken: () => Promise<void>;
-    refreshUser: () => Promise<void>;
-    error: string | null;
-}
-
-export interface RegisterData {
-    username: string;
-    password: string;
-    employee_id: string;
-    roles: string[];
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+import { AuthContext, type User, type RegisterData } from './auth';
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const [user, setUser] = useState<User | null>(null);
@@ -78,7 +48,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 setUser(data.user);
             }
             return data;
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             const errorMsg = err?.message || err?.response?.message || 'Login failed';
             setError(errorMsg);
             throw err;
@@ -104,7 +75,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 setUser(data.user);
             }
             return data;
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             const errorMsg = err?.message || err?.response?.message || '2FA verification failed';
             setError(errorMsg);
             throw err;
@@ -123,7 +95,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             if (data?.user) {
                 setUser(data.user);
             }
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             const errorMsg = err?.message || err?.response?.message || 'Registration failed';
             setError(errorMsg);
             throw err;
@@ -185,12 +158,4 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             {children}
         </AuthContext.Provider>
     );
-};
-
-export const useAuth = () => {
-    const context = useContext(AuthContext);
-    if (!context) {
-        throw new Error('useAuth must be used within an AuthProvider');
-    }
-    return context;
 };

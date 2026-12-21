@@ -1,5 +1,7 @@
+import type { Employee } from '@/features/employees/types';
+import { asApiError } from '@/lib/apiError';
 import React from 'react';
-import { useForm, useFieldArray, Controller } from 'react-hook-form';
+import { type FieldPath, useForm, useFieldArray, Controller } from 'react-hook-form';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,7 +24,10 @@ const schema = z.object({
     }).optional(),
     contact: z.object({
         email: z.string().email('Invalid email').or(z.literal('')),
-        phone: z.string().optional(),
+        phone: z.string().refine(
+            (v) => !v || /^(\+84|0)[3-9]\d{8}$/.test(v.trim()),
+            'Invalid Vietnamese phone number (10 digits starting with 03-09, or +84...)'
+        ).optional().or(z.literal('')),
         permanent_address: z.string().optional(),
         current_address: z.string().optional(),
     }).optional(),
@@ -56,7 +61,7 @@ export default function EmployeeForm({
     onDone,
     onAvatarChange,
 }: {
-    initial?: any;
+    initial?: Employee;
     onDone?: (saved?: boolean) => void;
     onAvatarChange?: (avatar: string | null) => void;
 }) {
@@ -64,16 +69,16 @@ export default function EmployeeForm({
     const employeeId = initial?._id ? String(initial._id) : null;
     const avatarCacheKey = employeeId ? `employee-avatar:${employeeId}` : null;
 
-    const getCachedAvatar = () => {
+    const getCachedAvatar = React.useCallback(() => {
         if (!avatarCacheKey) return null;
         try {
             return localStorage.getItem(avatarCacheKey);
         } catch {
             return null;
         }
-    };
+    }, [avatarCacheKey]);
 
-    const { register, handleSubmit, setValue, watch, control, setError, formState: { errors } } = useForm<FormInput, any, FormOutput>({
+    const { register, handleSubmit, setValue, watch, control, setError, formState: { errors } } = useForm<FormInput, unknown, FormOutput>({
         resolver: zodResolver(schema),
         defaultValues: {
             ...initial,
@@ -123,7 +128,7 @@ export default function EmployeeForm({
 
     React.useEffect(() => {
         setValue('avatar', getCachedAvatar() || initial?.avatar || null);
-    }, [employeeId]);
+    }, [getCachedAvatar, initial?.avatar, setValue]);
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -162,7 +167,7 @@ export default function EmployeeForm({
                 toast(t('employees:updated_success'));
             } else {
                 const { create_account, account, ...employeePayload } = data;
-                const payload: any = { 
+                const payload: Employee = {
                     ...employeePayload,
                     date_of_birth: employeePayload.date_of_birth || null,
                     hire_date: employeePayload.hire_date || null,
@@ -189,18 +194,32 @@ export default function EmployeeForm({
                 toast(t('employees:created_success'));
             }
             onDone?.(true);
-        } catch (e: any) {
+        } catch (cause) {
+            const e = asApiError(cause);
             console.error('Save failed:', e.response || e);
             const data = e.response;
-            
-            if (e.status === 409 && data?.details) {
+
+            if (e.status === 400 && Array.isArray(data?.details)) {
+                data.details.forEach((item: { field: string; message: string }) => {
+                    let formKey = item.field;
+                    if (formKey === 'username') formKey = 'account.username';
+                    if (formKey === 'password') formKey = 'account.password';
+
+                    setError(formKey as FieldPath<FormInput>, {
+                        type: 'manual',
+                        message: item.message,
+                    });
+                });
+                const firstMsg = data.details[0]?.message;
+                toast(`${t('employees:save_failed')}: ${firstMsg || data.message}`);
+            } else if (e.status === 409 && data?.details) {
                 // Highlight specific fields in the form
                 Object.keys(data.details).forEach((key) => {
                     // Map backend field names to frontend form paths if necessary
                     let formKey = key;
                     if (key === 'username') formKey = 'account.username';
-                    
-                    setError(formKey as any, {
+
+                    setError(formKey as FieldPath<FormInput>, {
                         type: 'manual',
                         message: t('common:duplicate_value')
                     });
@@ -220,14 +239,14 @@ export default function EmployeeForm({
     };
 
     return (
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 bg-surface/30 p-6 rounded-2xl border border-outline-variant/30 max-h-[85vh] overflow-y-auto custom-scrollbar">
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 bg-white px-2 lg:px-4 rounded-xl max-h-[85vh] overflow-y-auto custom-scrollbar">
             {/* Header / Avatar */}
-            <div className="flex items-center gap-6 mb-2 pb-6 border-b border-outline-variant/10">
-                <div className="relative group cursor-pointer w-20 h-20 rounded-2xl bg-white border border-outline-variant/30 overflow-hidden flex items-center justify-center shadow-md">
+            <div className="flex items-center gap-5 mb-5 pb-5 border-b">
+                <div className="relative group cursor-pointer w-20 h-20 rounded-2xl bg-white border border-outline-variant/30 overflow-hidden flex items-center justify-center shadow-sm">
                     {avatar ? (
                         <img src={avatar} className="w-full h-full object-cover" />
                     ) : (
-                        <div className="text-outline-variant uppercase text-[10px] font-black text-center px-2">{t('employees:no_image')}</div>
+                        <div className="text-outline uppercase text-[10px] font-black text-center px-2">{t('employees:no_image')}</div>
                     )}
                     <label className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
                         <span className="text-[10px] text-white font-black uppercase">{t('employees:upload')}</span>
@@ -244,7 +263,7 @@ export default function EmployeeForm({
 
             {/* Basic Info Group */}
             <div className="space-y-4">
-                <h4 className="text-xs font-black text-primary uppercase tracking-[0.2em] flex items-center gap-2">
+                <h4 className="text-sm font-bold text-primary flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-secondary"></span>
                     {t('employees:personal_info')}
                 </h4>
@@ -270,6 +289,7 @@ export default function EmployeeForm({
                     <div>
                         <label className="text-[11px] font-black text-outline uppercase tracking-wider block mb-1.5">{t('employees:dob')} *</label>
                         <input type="date" {...register('date_of_birth')} className="w-full p-2.5 border border-outline-variant/40 rounded-xl text-sm bg-white focus:border-secondary focus:ring-2 focus:ring-secondary/20 transition-all" />
+                        {errors.date_of_birth && <div className="text-rose-600 text-[10px] font-bold mt-1 uppercase">{errors.date_of_birth.message}</div>}
                     </div>
                     <div>
                         <label className="text-[11px] font-black text-outline uppercase tracking-wider block mb-1.5">{t('employees:pob')}</label>
@@ -278,6 +298,7 @@ export default function EmployeeForm({
                     <div>
                         <label className="text-[11px] font-black text-outline uppercase tracking-wider block mb-1.5">{t('employees:hire_date')} *</label>
                         <input type="date" {...register('hire_date')} className="w-full p-2.5 border border-outline-variant/40 rounded-xl text-sm bg-white focus:border-secondary focus:ring-2 focus:ring-secondary/20 transition-all" />
+                        {errors.hire_date && <div className="text-rose-600 text-[10px] font-bold mt-1 uppercase">{errors.hire_date.message}</div>}
                     </div>
                     <div>
                         <label className="text-[11px] font-black text-outline uppercase tracking-wider block mb-1.5">{t('common:departments')}</label>
@@ -286,7 +307,7 @@ export default function EmployeeForm({
                             control={control}
                             render={({ field }) => (
                                 <SearchableSelect
-                                    options={departments.map((d: any) => ({ value: d.department_name, label: d.department_name }))}
+                                    options={departments.map((d) => ({ value: d.department_name, label: d.department_name }))}
                                     value={field.value}
                                     onChange={field.onChange}
                                     placeholder={t('employees:select_department')}
@@ -313,7 +334,7 @@ export default function EmployeeForm({
 
             {/* Identity Group */}
             <div className="bg-white/50 p-5 rounded-2xl border border-outline-variant/20 space-y-4">
-                <h4 className="text-xs font-black text-primary uppercase tracking-[0.2em] flex items-center gap-2">
+                <h4 className="text-sm font-bold text-primary flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-secondary"></span>
                     {t('employees:identity_residency')}
                 </h4>
@@ -340,6 +361,7 @@ export default function EmployeeForm({
                     <div>
                         <label className="text-[11px] font-black text-outline uppercase tracking-wider block mb-1.5">{t('common:phone')}</label>
                         <input {...register('contact.phone')} className="w-full p-2.5 border border-outline-variant/40 rounded-xl text-sm bg-surface/30 focus:border-secondary focus:ring-2 focus:ring-secondary/20 transition-all" />
+                        {errors.contact?.phone && <div className="text-rose-600 text-[10px] font-bold mt-1 uppercase">{errors.contact.phone.message}</div>}
                     </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -356,7 +378,7 @@ export default function EmployeeForm({
 
             {/* Insurance / Tax Group */}
             <div className="bg-white/50 p-5 rounded-2xl border border-outline-variant/20 space-y-4">
-                <h4 className="text-xs font-black text-primary uppercase tracking-[0.2em] flex items-center gap-2">
+                <h4 className="text-sm font-bold text-primary flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-secondary"></span>
                     {t('employees:insurance_tax')}
                 </h4>
@@ -379,7 +401,7 @@ export default function EmployeeForm({
             {/* Bank Accounts Group */}
             <div className="bg-white/50 p-5 rounded-2xl border border-outline-variant/20 space-y-4">
                 <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-black text-primary uppercase tracking-[0.2em] flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-primary flex items-center gap-2">
                         <span className="w-2 h-2 rounded-full bg-secondary"></span>
                         {t('employees:bank_accounts')}
                     </h4>
@@ -389,17 +411,17 @@ export default function EmployeeForm({
                     {bankFields.map((field, index) => (
                         <div key={field.id} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end bg-surface/40 p-4 rounded-xl border border-outline-variant/10 shadow-sm">
                             <div className="md:col-span-5">
-                                <label className="text-[9px] font-black text-outline uppercase mb-1.5 block">Ngân hàng</label>
+                                <label className="text-[9px] font-black text-outline uppercase mb-1.5 block">{t('employees:bank_name')}</label>
                                 <input {...register(`bank_accounts.${index}.bank_name` as const)} className="w-full p-2 border border-outline-variant/20 rounded-lg text-xs" />
                             </div>
                             <div className="md:col-span-5">
-                                <label className="text-[9px] font-black text-outline uppercase mb-1.5 block">Số tài khoản</label>
+                                <label className="text-[9px] font-black text-outline uppercase mb-1.5 block">{t('employees:account_number')}</label>
                                 <input {...register(`bank_accounts.${index}.account_number` as const)} className="w-full p-2 border border-outline-variant/20 rounded-lg text-xs" />
                             </div>
                             <div className="md:col-span-2 flex items-center justify-between gap-3 px-2">
                                 <label className="flex items-center gap-2 cursor-pointer group">
                                     <input type="checkbox" {...register(`bank_accounts.${index}.is_primary` as const)} className="w-3.5 h-3.5 rounded border-outline-variant/40 text-secondary" />
-                                    <span className="text-[9px] font-black text-outline uppercase group-hover:text-secondary transition-colors">Chính</span>
+                                    <span className="text-[9px] font-black text-outline uppercase group-hover:text-secondary transition-colors">{t('employees:primary_account')}</span>
                                 </label>
                                 <button type="button" onClick={() => removeBank(index)} className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg transition-colors">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path></svg>
@@ -443,9 +465,9 @@ export default function EmployeeForm({
             )}
 
             {/* Actions */}
-            <div className="flex gap-3 justify-end pt-4 border-t border-outline-variant/10 sticky bottom-0 bg-surface/90 backdrop-blur-md">
-                <button type="button" onClick={handleCancel} className="px-6 py-2.5 border border-outline-variant/40 text-outline hover:bg-white hover:text-primary rounded-xl text-xs font-black uppercase tracking-widest transition-all">{t('common:cancel')}</button>
-                <button type="submit" disabled={create.isPending || update.isPending} className="px-8 py-2.5 bg-secondary text-white hover:bg-secondary/90 shadow-lg shadow-secondary/20 rounded-xl text-xs font-black uppercase tracking-widest transition-all disabled:opacity-50">
+            <div className="flex gap-3 justify-end py-4 border-t sticky bottom-0 bg-white z-10">
+                <button type="button" onClick={handleCancel} className="px-6 py-2.5 border border-outline-variant/40 text-outline hover:bg-white hover:text-primary rounded-lg text-sm font-bold transition-all">{t('common:cancel')}</button>
+                <button type="submit" disabled={create.isPending || update.isPending} className="px-8 py-2.5 bg-secondary text-white hover:bg-secondary/90 shadow-sm rounded-lg text-sm font-bold transition-all disabled:opacity-50">
                     {create.isPending || update.isPending ? t('employees:saving') : t('employees:save_employee')}
                 </button>
             </div>

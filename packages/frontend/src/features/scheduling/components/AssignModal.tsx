@@ -1,3 +1,4 @@
+import type { ScheduledEmployee } from '../types';
 import React from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import SearchableSelect from '../../../components/ui/SearchableSelect';
@@ -6,7 +7,7 @@ import { Shift, ShiftAssignment } from '../types';
 interface AssignModalProps {
     assignModal: { shiftId: string; date: string; existing: ShiftAssignment[] } | null;
     shifts: Shift[];
-    employees: any[];
+    employees: ScheduledEmployee[];
     assignEmpId: string;
     isCreating: boolean;
     dateLocale: string;
@@ -52,7 +53,7 @@ export function AssignModal({
                         <p className="text-xs text-outline italic">{t('scheduling:no_emp_assigned')}</p>
                     ) : (
                         <div className="space-y-2 max-h-40 overflow-y-auto pr-2">
-                            {assignModal.existing.map((a: any) => (
+                            {assignModal.existing.map((a) => (
                                 <div key={a._id} className="flex justify-between items-center p-2 bg-surface/50 rounded-lg border border-outline-variant/20">
                                     <div className="flex flex-col">
                                         <span className="text-xs font-bold text-primary-container">
@@ -88,8 +89,8 @@ export function AssignModal({
                     <div className="flex gap-2">
                         <SearchableSelect
                             options={employees
-                                .filter((emp: any) => !assignModal.existing.some((item: any) => (item.employee_id?._id || item.employee_id) === emp._id))
-                                .map((emp: any) => ({
+                                .filter((emp) => !assignModal.existing.some((item) => (item.employee_id?._id || item.employee_id) === emp._id))
+                                .map((emp) => ({
                                     value: emp._id,
                                     label: `${emp.full_name} (${emp.employee_code})`,
                                 }))}

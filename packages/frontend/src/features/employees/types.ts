@@ -18,6 +18,11 @@ export type Employee = {
     hire_date?: string;
     gender?: string;
     avatar?: string;
-    // Allow any extra backend fields
-    [key: string]: any;
+    date_of_birth?: string;
+    place_of_birth?: string;
+    identity?: { number?: string; issue_date?: string; issue_place?: string };
+    insurance?: { tax_code?: string; social_insurance?: string; health_insurance?: string };
+    bank_accounts?: { bank_name: string; account_number: string; is_primary?: boolean }[];
+    face_data?: unknown[];
+    account?: { username?: string; password?: string; roles?: string[]; role?: string };
 };

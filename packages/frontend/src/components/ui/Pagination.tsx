@@ -58,8 +58,8 @@ export default function Pagination({
     const endIdx = Math.min(page * limit, total);
 
     return (
-        <div className={cn("flex flex-col md:flex-row items-center justify-between gap-4 py-4 px-4 border-t border-outline-variant/10 bg-surface/10", className)}>
-            <div className="text-[11px] font-black text-outline uppercase tracking-wider">
+        <div className={cn("flex flex-col md:flex-row flex-wrap items-center justify-between gap-4 py-4 px-4 border-t border-outline-variant/10 bg-surface/10", className)}>
+            <div className="text-[13px] font-medium text-outline tabular-nums">
                 {t('common:showing')} <span className="text-primary-container">{startIdx}</span> - <span className="text-primary-container">{endIdx}</span> {t('common:of')} <span className="text-primary-container">{total}</span> {t('common:results')}
             </div>
 

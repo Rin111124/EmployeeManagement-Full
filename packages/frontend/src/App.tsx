@@ -1,9 +1,9 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import Layout from './components/Layout';
 import ProtectedRoute, { RoleRoute } from './components/ProtectedRoute';
 import { useAuth } from './contexts/AuthContext';
 
+const Layout = lazy(() => import('./components/Layout'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Employees = lazy(() => import('./pages/Employees'));
 const EmployeeDetail = lazy(() => import('./pages/EmployeeDetail'));
@@ -100,7 +100,7 @@ export default function App() {
             <Route path="employees" element={<RoleRoute roles={MANAGEMENT_ROLES}><Employees /></RoleRoute>} />
             <Route path="employees/:id" element={<RoleRoute roles={MANAGEMENT_ROLES}><EmployeeDetail /></RoleRoute>} />
             <Route path="attendance" element={<RoleRoute roles={MANAGEMENT_ROLES}><Attendance /></RoleRoute>} />
-            <Route path="payroll" element={<RoleRoute roles={MANAGEMENT_ROLES}><Payroll /></RoleRoute>} />
+            <Route path="payroll" element={<RoleRoute roles={['Admin', 'HR']}><Payroll /></RoleRoute>} />
             <Route path="training" element={<RoleRoute roles={MANAGEMENT_ROLES}><Training /></RoleRoute>} />
             <Route path="scheduling" element={<RoleRoute roles={MANAGEMENT_ROLES}><Scheduling /></RoleRoute>} />
             <Route path="requests" element={<RoleRoute roles={MANAGEMENT_ROLES}><Requests /></RoleRoute>} />
@@ -110,7 +110,7 @@ export default function App() {
             <Route path="assets" element={<RoleRoute roles={MANAGEMENT_ROLES}><Assets /></RoleRoute>} />
             <Route path="contracts" element={<RoleRoute roles={MANAGEMENT_ROLES}><Contracts /></RoleRoute>} />
             <Route path="contract-templates" element={<RoleRoute roles={MANAGEMENT_ROLES}><ContractTemplates /></RoleRoute>} />
-            <Route path="chatbot" element={<RoleRoute roles={MANAGEMENT_ROLES}><Chatbot /></RoleRoute>} />
+            <Route path="chatbot" element={<Chatbot />} />
             <Route path="settings" element={<RoleRoute roles={MANAGEMENT_ROLES}><Settings /></RoleRoute>} />
           </Route>
         </Routes>

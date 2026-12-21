@@ -5,7 +5,7 @@ import { Employee } from '../types';
 // api.ts tự động attach Bearer token và retry khi 401
 const BASE = '/employees';
 
-export async function listEmployees(params?: Record<string, any>) {
+export async function listEmployees(params?: Record<string, unknown>) {
     const allowed = ['page', 'limit', 'search', 'status', 'department'];
     const filtered: Record<string, string> = {};
     if (params) {

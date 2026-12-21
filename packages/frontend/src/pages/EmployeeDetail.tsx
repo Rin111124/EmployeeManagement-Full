@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import type { AttendanceRecord, EmployeeRequest, PayrollRecord } from '@/types/records';
+import type { Employee } from '@/features/employees/types';
+import type { TFunction } from 'i18next';
+import React, { useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
 import {
     ArrowLeft, Edit2, Lock, UserMinus, Phone, Mail, Building2,
     BadgeCheck, CreditCard, FileText, ShieldCheck, MapPin, Clock,
@@ -7,14 +10,12 @@ import {
     CheckCircle2, XCircle, Monitor, Timer,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import api from '../lib/api';
-import { useAttendanceHistory, useUpdateAttendance } from '../hooks/useAttendance';
+import { useAttendanceHistory } from '../hooks/useAttendance';
 import { useEmployeeContracts, useGenerateHtmlContract } from '../hooks/useContracts';
 import { useEmployeeAssets } from '../hooks/useAssets';
 import { usePayrollList } from '../hooks/usePayroll';
 import { useOvertimeRequests } from '../hooks/useRequests';
 import { useEmployee, useUpdateEmployee } from '../features/employees/hooks/useEmployees';
-import { useDepartments } from '../hooks/useDepartments';
 import EmployeeForm from '../features/employees/components/EmployeeForm';
 import toast from '../lib/toast';
 import CheckoutModal from '../components/CheckoutModal';
@@ -69,7 +70,7 @@ function TabError({ message }: { message: string }) {
 }
 
 // ─── Contracts Tab ────────────────────────────────────────────────────────────
-function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, dateLocale: string }) {
+function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: TFunction, dateLocale: string }) {
     const { data: contracts = [], isLoading, isError } = useEmployeeContracts(employeeId);
     const { generateUrl } = useGenerateHtmlContract();
 
@@ -79,7 +80,7 @@ function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: an
 
     return (
         <div className="space-y-4 animate-in fade-in duration-300">
-            {contracts.map((c: any) => (
+            {contracts.map((c) => (
                 <div key={c._id} className="rounded-xl border border-outline-variant/20 overflow-hidden hover:border-secondary/30 transition-colors">
                     {/* Header */}
                     <div className="flex items-center justify-between px-5 py-3 bg-surface/40 border-b border-outline-variant/10">
@@ -94,10 +95,10 @@ function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: an
                         <div className="flex items-center gap-2">
                             <button
                                 onClick={() => window.open(generateUrl(c._id), '_blank')}
-                                title="Xem văn bản / In hợp đồng"
+                                title={t('employees:view_print_contract')}
                                 className="flex items-center gap-1.5 px-3 py-1 bg-white border border-outline-variant/30 text-primary-container rounded-lg text-[10px] font-extrabold hover:bg-surface shadow-sm transition-all"
                             >
-                                <FileText size={12} /> Xem văn bản
+                                <FileText size={12} /> {t('employees:view_document')}
                             </button>
                             <span className={cn(
                                 'text-[10px] font-bold px-2.5 py-1 rounded-full',
@@ -124,7 +125,7 @@ function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: an
                     </div>
                     {c.allowances?.length > 0 && (
                         <div className="px-5 pb-5 flex flex-wrap gap-2">
-                            {c.allowances.map((a: any, i: number) => (
+                            {c.allowances.map((a, i: number) => (
                                 <span key={i} className="px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-full text-[10px] font-bold">
                                     {a.name}: {fmtCurrency(a.amount || 0, dateLocale)}
                                 </span>
@@ -138,7 +139,7 @@ function ContractsTab({ employeeId, t, dateLocale }: { employeeId: string, t: an
 }
 
 // ─── Assets Tab ───────────────────────────────────────────────────────────────
-function AssetsTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, dateLocale: string }) {
+function AssetsTab({ employeeId, t, dateLocale }: { employeeId: string, t: TFunction, dateLocale: string }) {
     const { data: assets = [], isLoading, isError } = useEmployeeAssets(employeeId);
 
     if (isLoading) return <TabLoader />;
@@ -147,7 +148,7 @@ function AssetsTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, 
 
     return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in duration-300">
-            {assets.map((a: any) => (
+            {assets.map((a) => (
                 <div key={a._id} className="p-4 rounded-xl border border-outline-variant/20 flex items-start gap-4 hover:border-secondary/30 transition-colors bg-surface/20">
                     <div className="p-2.5 bg-white rounded-xl shadow-sm border border-outline-variant/15 text-indigo-500">
                         <Monitor size={20} />
@@ -172,9 +173,9 @@ function AssetsTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, 
 }
 
 // ─── Overtime Tab ─────────────────────────────────────────────────────────────
-function OvertimeTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, dateLocale: string }) {
+function OvertimeTab({ employeeId, t, dateLocale }: { employeeId: string, t: TFunction, dateLocale: string }) {
     const { data: rawRequests, isLoading, isError } = useOvertimeRequests({ employee_id: employeeId });
-    const requests: any[] = Array.isArray(rawRequests) ? rawRequests : (rawRequests?.items || []);
+    const requests: EmployeeRequest[] = Array.isArray(rawRequests) ? rawRequests : (rawRequests?.items || []);
 
     if (isLoading) return <TabLoader />;
     if (isError) return <TabError message={t('employees:error_load_detail')} />;
@@ -182,7 +183,7 @@ function OvertimeTab({ employeeId, t, dateLocale }: { employeeId: string, t: any
 
     return (
         <div className="space-y-4 animate-in fade-in duration-300">
-            {requests.map((r: any) => (
+            {requests.map((r) => (
                 <div key={r._id} className="p-4 rounded-xl border border-outline-variant/20 flex items-center justify-between hover:border-secondary/30 transition-colors bg-surface/20">
                     <div className="flex items-center gap-4">
                         <div className="p-2.5 bg-white rounded-xl shadow-sm border border-outline-variant/15 text-amber-500">
@@ -208,7 +209,7 @@ function OvertimeTab({ employeeId, t, dateLocale }: { employeeId: string, t: any
 }
 
 // ─── Attendance Tab ───────────────────────────────────────────────────────────
-function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { employeeId: string, setCheckoutRecord: (r: any) => void, t: any, dateLocale: string }) {
+function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { employeeId: string, setCheckoutRecord: (r: AttendanceRecord) => void, t: TFunction, dateLocale: string }) {
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 20;
 
@@ -217,7 +218,7 @@ function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { emplo
         page,
         limit: PAGE_SIZE,
     });
-    const records: any[] = Array.isArray(attendanceRes) ? attendanceRes : ((attendanceRes as any)?.items || []);
+    const records: AttendanceRecord[] = Array.isArray(attendanceRes) ? attendanceRes : (attendanceRes?.items || []);
 
     const STATUS_MAP: Record<string, { label: string; cls: string; icon: React.ElementType }> = {
         CheckedOut: { label: t('employees:complete'), cls: 'bg-emerald-50 text-emerald-600 border-emerald-100', icon: CheckCircle2 },
@@ -243,7 +244,7 @@ function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { emplo
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/10 font-semibold text-primary-container">
-                        {records.map((r: any) => {
+                        {records.map((r) => {
                             const st = STATUS_MAP[r.status] ?? { label: r.status || '—', cls: 'bg-surface text-outline border-outline-variant/20', icon: Clock };
                             const Icon = st.icon;
                             return (
@@ -263,7 +264,7 @@ function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { emplo
                                             {st.label}
                                         </span>
                                         {r.status === 'CheckedIn' && (
-                                            <button 
+                                            <button
                                                 onClick={() => setCheckoutRecord(r)}
                                                 className="ml-2 px-2 py-0.5 bg-secondary text-white rounded text-[8px] font-black uppercase hover:opacity-80 transition-opacity"
                                             >
@@ -305,18 +306,18 @@ function AttendanceTab({ employeeId, setCheckoutRecord, t, dateLocale }: { emplo
 }
 
 // ─── Payroll Tab ──────────────────────────────────────────────────────────────
-function PayrollTab({ employeeId, t, dateLocale }: { employeeId: string, t: any, dateLocale: string }) {
+function PayrollTab({ employeeId, t, dateLocale }: { employeeId: string, t: TFunction, dateLocale: string }) {
     const { data: rawRecords, isLoading, isError } = usePayrollList({
         employee_id: employeeId,
         limit: 24,
     });
-    const records: any[] = Array.isArray(rawRecords) ? rawRecords : (rawRecords?.items || []);
+    const records: PayrollRecord[] = Array.isArray(rawRecords) ? rawRecords : (rawRecords?.items || []);
 
     if (isLoading) return <TabLoader />;
     if (isError) return <TabError message={t('employees:error_load_detail')} />;
     if (!records.length) return <TabEmpty icon={CreditCard} message={t('employees:no_payroll')} />;
 
-    const totalNet = records.reduce((s: number, r: any) => s + (r.net_salary ?? 0), 0);
+    const totalNet = records.reduce((s: number, r) => s + (r.net_salary ?? 0), 0);
 
     return (
         <div className="animate-in fade-in duration-300 space-y-4">
@@ -325,7 +326,7 @@ function PayrollTab({ employeeId, t, dateLocale }: { employeeId: string, t: any,
                 {[
                     { label: t('attendance:records'), value: records.length.toString() },
                     { label: t('employees:total_net'), value: fmtCurrency(totalNet, dateLocale) },
-                    { label: t('employees:finalized'), value: records.filter((r: any) => r.status === 'Finalized').length.toString() },
+                    { label: t('employees:finalized'), value: records.filter((r) => r.status === 'Finalized').length.toString() },
                 ].map(s => (
                     <div key={s.label} className="p-4 bg-surface/50 rounded-xl border border-outline-variant/20 text-center">
                         <p className="text-[10px] font-black text-outline uppercase tracking-wider">{s.label}</p>
@@ -344,7 +345,7 @@ function PayrollTab({ employeeId, t, dateLocale }: { employeeId: string, t: any,
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/10 font-semibold text-primary-container">
-                        {records.map((r: any) => (
+                        {records.map((r) => (
                             <tr key={r._id} className="hover:bg-secondary/5 transition-colors">
                                 <td className="px-4 py-3 font-extrabold">
                                     {r.month && r.year
@@ -378,7 +379,7 @@ function PayrollTab({ employeeId, t, dateLocale }: { employeeId: string, t: any,
 }
 
 // ─── Personal Tab ─────────────────────────────────────────────────────────────
-function PersonalTab({ employee, t, dateLocale }: { employee: any, t: any, dateLocale: string }) {
+function PersonalTab({ employee, t, dateLocale }: { employee: Employee, t: TFunction, dateLocale: string }) {
     return (
         <div className="space-y-8 animate-in fade-in duration-300">
             {/* Identity */}
@@ -434,7 +435,7 @@ function PersonalTab({ employee, t, dateLocale }: { employee: any, t: any, dateL
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {employee.bank_accounts?.length > 0 ? (
-                        employee.bank_accounts.map((bank: any, idx: number) => (
+                        employee.bank_accounts.map((bank, idx: number) => (
                             <div key={idx} className="p-4 bg-surface/40 rounded-xl border border-outline-variant/15 flex items-center justify-between">
                                 <div className="flex items-center gap-3">
                                     <div className="p-2 bg-white rounded-lg shadow-sm border border-outline-variant/20 text-secondary">
@@ -463,10 +464,9 @@ function PersonalTab({ employee, t, dateLocale }: { employee: any, t: any, dateL
 export default function EmployeeDetail() {
     const { t, i18n } = useTranslation();
     const { id } = useParams<{ id: string }>();
-    const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState<Tab>('personal');
     const [showEditForm, setShowEditForm] = useState(false);
-    const [checkoutRecord, setCheckoutRecord] = useState<any>(null);
+    const [checkoutRecord, setCheckoutRecord] = useState<AttendanceRecord | null>(null);
     const avatarCacheKey = id ? `employee-avatar:${id}` : null;
     const [avatarPreview, setAvatarPreview] = useState<string | null>(() => {
         if (!avatarCacheKey) return null;
@@ -490,7 +490,7 @@ export default function EmployeeDetail() {
         try {
             await updateEmployee.mutateAsync({ id, payload: { status: 'Inactive' } });
             toast(t('employees:deactivated_success'));
-        } catch (e) {
+        } catch {
             toast(t('employees:failed_deactivate'));
         }
     };
@@ -540,9 +540,9 @@ export default function EmployeeDetail() {
     return (
         <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-500">
             {checkoutRecord && (
-                <CheckoutModal 
-                    record={checkoutRecord} 
-                    onClose={() => setCheckoutRecord(null)} 
+                <CheckoutModal
+                    record={checkoutRecord}
+                    onClose={() => setCheckoutRecord(null)}
                 />
             )}
             <Link
@@ -615,7 +615,7 @@ export default function EmployeeDetail() {
                             </div>
 
                             <h1 className="text-lg font-extrabold text-primary-container mb-0.5">{employee.full_name ?? '—'}</h1>
-                            <p className="text-xs font-bold text-outline-variant uppercase tracking-tight mb-1">{employee.position ?? '—'}</p>
+                            <p className="text-sm font-medium text-outline mb-1">{employee.position ?? '—'}</p>
                             <Link
                                 to="/departments"
                                 state={{ highlightDept: employee.department }}
@@ -633,14 +633,14 @@ export default function EmployeeDetail() {
                             )}>
                                 {employee.status ?? 'Unknown'}
                             </span>
-                            
+
                             {/* Face ID Status */}
                             <div className="mb-6 flex items-center gap-2 px-3 py-1.5 bg-surface rounded-xl border border-outline-variant/20 shadow-inner">
                                 <div className={cn(
                                     'w-2 h-2 rounded-full',
                                     employee.face_data?.length > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-outline/30'
                                 )} />
-                                <span className="text-[9px] font-black uppercase tracking-tighter text-primary-container">
+                                <span className="text-xs font-semibold text-primary-container">
                                     {t('employees:face_id_status')}: {employee.face_data?.length > 0 ? t('employees:registered') : t('employees:not_set')}
                                 </span>
                             </div>
@@ -667,14 +667,14 @@ export default function EmployeeDetail() {
                                 { icon: BadgeCheck, label: t('common:employee_code'), value: employee.employee_code, link: null },
                                 { icon: Calendar, label: t('employees:hire_date'), value: fmtDate(employee.hire_date, dateLocale), link: null },
                                 { icon: MapPin, label: t('employees:address'), value: employee.contact?.permanent_address, link: null },
-                            ].map(({ icon: Icon, label, value, link }) => (
+                            ].map(({ icon: Icon, label, value }) => (
                                 <div key={label} className="flex items-start gap-3">
                                     <div className="p-1.5 bg-white rounded-lg border border-outline-variant/15 shadow-sm text-outline shrink-0 mt-0.5">
                                         <Icon size={13} />
                                     </div>
                                     <div className="min-w-0">
-                                        <p className="text-[10px] font-black text-outline-variant uppercase">{label}</p>
-                                        <p className="text-xs font-bold text-primary-container break-all">{value || '—'}</p>
+                                        <p className="text-xs font-medium text-outline mb-0.5">{label}</p>
+                                        <p className="text-[13px] font-semibold text-primary-container wrap-anywhere">{value || '—'}</p>
                                     </div>
                                 </div>
                             ))}
@@ -686,14 +686,14 @@ export default function EmployeeDetail() {
                 <main className="lg:col-span-8 xl:col-span-9">
                     <div className="bg-white rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden">
                         {/* Tab Bar */}
-                        <div className="px-6 border-b border-outline-variant/10 overflow-x-auto">
-                            <div className="flex min-w-max">
+                        <div className="px-3 border-b overflow-x-auto">
+                            <div className="flex flex-wrap">
                                 {TABS.map(({ id: tid, label, icon: Icon }) => (
                                     <button
                                         key={tid}
                                         onClick={() => setActiveTab(tid)}
                                         className={cn(
-                                            'flex items-center gap-2 px-4 py-4 text-xs font-black uppercase tracking-widest border-b-2 transition-all whitespace-nowrap',
+                                            'flex items-center gap-1.5 px-3 py-3 text-[13px] font-bold border-b-2 transition-all whitespace-nowrap',
                                             activeTab === tid
                                                 ? 'text-secondary border-secondary'
                                                 : 'text-outline border-transparent hover:text-primary-container hover:border-outline-variant/30',

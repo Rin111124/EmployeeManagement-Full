@@ -1,3 +1,7 @@
+import type { Department } from '@/types/records';
+import type { Employee } from '@/features/employees/types';
+import type { TFunction } from 'i18next';
+import { asApiError } from '@/lib/apiError';
 import React, { useState, useEffect } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import {
@@ -21,16 +25,22 @@ import { useEmployees } from '../features/employees/hooks/useEmployees';
 // ── Level badges ────────────────────────────────────────────────────────────
 // Note: LEVEL_META is now defined inside the main Departments component to use the translation hook.
 
-// ── Empty form states ────────────────────────────────────────────────────────
-const emptyForm = () => ({
-    department_name: '', department_code: '', parent_id: '', level: 0,
-    description: '', default_allowances: [] as { name: string; amount: number }[],
-});
-
 // ── Tree Node ────────────────────────────────────────────────────────────────
-function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmployees, t, levelMeta }: any) {
+type LevelMeta = Record<number, { label: string; color: string }>;
+type TreeNodeProps = {
+    node: Department;
+    depth?: number;
+    t: TFunction;
+    levelMeta: LevelMeta;
+    onEdit: (node: Department) => void;
+    onDelete: (node: Department) => void;
+    onTransfer: (node: Department) => void;
+    onViewEmployees: (node: Department) => void;
+};
+
+function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmployees, t, levelMeta }: TreeNodeProps) {
     const [open, setOpen] = useState(depth < 2);
-    
+
     // Auto-open when searching
     useEffect(() => {
         if (node.forceOpen) setOpen(true);
@@ -66,7 +76,7 @@ function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmploye
                     <div className="flex items-center gap-3 mt-0.5">
                         {node.manager_id && (
                             <p className="text-[10px] font-black text-secondary flex items-center gap-1 bg-secondary/5 px-1.5 py-0.5 rounded uppercase">
-                                <User size={10} /> {node.manager_id.full_name}
+                        <User size={10} /> {typeof node.manager_id === 'object' && node.manager_id.full_name}
                             </p>
                         )}
                         {node.description && (
@@ -75,7 +85,7 @@ function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmploye
                     </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                    <button 
+                    <button
                         onClick={() => onViewEmployees(node)}
                         className="flex items-center gap-1 text-[11px] font-semibold text-outline hover:text-secondary px-2 py-1 rounded-lg hover:bg-secondary/5 transition-colors"
                     >
@@ -94,7 +104,7 @@ function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmploye
                     </div>
                 </div>
             </div>
-            {open && hasChildren && node.children.map((child: any) => (
+            {open && hasChildren && node.children.map((child) => (
                 <TreeNode key={child._id} node={child} depth={depth + 1} onEdit={onEdit} onDelete={onDelete} onTransfer={onTransfer} onViewEmployees={onViewEmployees} t={t} levelMeta={levelMeta} />
             ))}
         </div>
@@ -102,7 +112,7 @@ function TreeNode({ node, depth = 0, onEdit, onDelete, onTransfer, onViewEmploye
 }
 
 // ── Employee List Modal ───────────────────────────────────────────────────────
-function EmployeeListModal({ department, onClose, t }: { department: any; onClose: () => void; t: any }) {
+function EmployeeListModal({ department, onClose, t }: { department: Department; onClose: () => void; t: TFunction }) {
     const { data: empData, isLoading } = useQuery({
         queryKey: ['employees', 'department', department.department_name],
         queryFn: async () => {
@@ -112,7 +122,7 @@ function EmployeeListModal({ department, onClose, t }: { department: any; onClos
         },
     });
 
-    const employees: any[] = empData ?? [];
+    const employees: Employee[] = empData ?? [];
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
@@ -137,7 +147,7 @@ function EmployeeListModal({ department, onClose, t }: { department: any; onClos
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            {employees.map((emp: any) => (
+                            {employees.map((emp) => (
                                 <div key={emp._id} className="p-4 rounded-xl border border-outline-variant/20 flex items-center gap-4 hover:border-secondary/30 transition-colors group">
                                     <div className="w-10 h-10 rounded-full bg-secondary/10 flex items-center justify-center text-secondary font-black text-xs shrink-0">
                                         {emp.full_name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()}
@@ -146,7 +156,7 @@ function EmployeeListModal({ department, onClose, t }: { department: any; onClos
                                         <h4 className="text-sm font-bold text-primary-container truncate">{emp.full_name}</h4>
                                         <p className="text-[11px] text-outline font-mono">{emp.employee_code} · {emp.position || t('common:employee')}</p>
                                     </div>
-                                    <Link 
+                                    <Link
                                         to={`/employees/${emp._id}`}
                                         className="p-2 text-outline hover:text-secondary hover:bg-secondary/5 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
                                     >
@@ -157,7 +167,7 @@ function EmployeeListModal({ department, onClose, t }: { department: any; onClos
                         </div>
                     )}
                 </div>
-                
+
                 <div className="p-4 border-t border-outline-variant/20 bg-surface/30 text-right">
                     <p className="text-xs font-bold text-outline">{t('departments:total_employees_count', { count: employees.length })}</p>
                 </div>
@@ -167,7 +177,7 @@ function EmployeeListModal({ department, onClose, t }: { department: any; onClos
 }
 
 // ── Transfer Modal ────────────────────────────────────────────────────────────
-function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: () => void; t: any }) {
+function TransferModal({ targetDept, onClose, t }: { targetDept: Department; onClose: () => void; t: TFunction }) {
     const [search, setSearch] = useState('');
     const [selected, setSelected] = useState<string[]>([]);
     const [reason, setReason] = useState('');
@@ -184,7 +194,7 @@ function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: (
         staleTime: 30_000,
     });
 
-    const employees: any[] = empData ?? [];
+    const employees: Employee[] = empData ?? [];
 
     const toggle = (id: string) =>
         setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -192,7 +202,7 @@ function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: (
     const handleTransfer = async () => {
         if (selected.length === 0) { toast(t('common:no_data')); return; }
         try {
-            const res: any = await transfer.mutateAsync({ deptId: targetDept._id, employee_ids: selected, reason });
+            const res = await transfer.mutateAsync({ deptId: targetDept._id, employee_ids: selected, reason });
             toast(t('departments:success_transfer', { count: res?.data?.transferred?.length ?? 0 }));
             onClose();
         } catch {
@@ -220,7 +230,7 @@ function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: (
                     {targetDept.default_allowances?.length > 0 && (
                         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">
                             <p className="font-bold mb-1">⚙ {t('departments:auto_allowances')}</p>
-                            {targetDept.default_allowances.map((a: any, i: number) => (
+                            {targetDept.default_allowances.map((a, i: number) => (
                                 <span key={i} className="inline-block bg-amber-100 rounded px-2 py-0.5 mr-1 mb-1 font-semibold">
                                     {a.name}: {a.amount.toLocaleString()} VND
                                 </span>
@@ -244,7 +254,7 @@ function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: (
                             <p className="text-center py-8 text-outline text-sm">{t('common:no_data')}</p>
                         ) : (
                             <div className="divide-y divide-outline-variant/10 max-h-60 overflow-y-auto">
-                                {employees.map((emp: any) => (
+                                {employees.map((emp) => (
                                     <label key={emp._id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-surface/50 cursor-pointer">
                                         <input
                                             type="checkbox"
@@ -296,13 +306,13 @@ function TransferModal({ targetDept, onClose, t }: { targetDept: any; onClose: (
 }
 
 // ── Department Form Modal ─────────────────────────────────────────────────────
-function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?: any; onClose: () => void; t: any; levelMeta: any; flatDepts: any[] }) {
+function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?: Department; onClose: () => void; t: TFunction; levelMeta: LevelMeta; flatDepts: Department[] }) {
     const isEdit = !!initial?._id;
     const [form, setForm] = useState(initial ? {
         department_name: initial.department_name ?? '',
         department_code: initial.department_code ?? '',
-        parent_id: initial.parent_id?._id ?? initial.parent_id ?? '',
-        manager_id: initial.manager_id?._id ?? initial.manager_id ?? '',
+        parent_id: typeof initial.parent_id === 'string' ? initial.parent_id : initial.parent_id?._id ?? '',
+        manager_id: typeof initial.manager_id === 'string' ? initial.manager_id : initial.manager_id?._id ?? '',
         level: initial.level ?? 0,
         description: initial.description ?? '',
         default_allowances: initial.default_allowances ?? [],
@@ -312,8 +322,6 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
         manager_id: ''
     });
 
-    const [empSearch, setEmpSearch] = useState('');
-    const [showEmpPicker, setShowEmpPicker] = useState(false);
     const [newAllowance, setNewAllowance] = useState({ name: '', amount: '' });
 
     const create = useCreateDepartment();
@@ -321,9 +329,9 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
     const isPending = create.isPending || update.isPending;
 
     const { data: empPickerData } = useEmployees({ limit: 200 });
-    const employees = Array.isArray(empPickerData) ? empPickerData : (empPickerData as any)?.items || (empPickerData as any)?.data || [];
+    const employees = empPickerData?.items ?? [];
 
-    const set = (k: string, v: any) => setForm(prev => ({ ...prev, [k]: v }));
+    const set = (k: keyof typeof form, v: typeof form[keyof typeof form]) => setForm(prev => ({ ...prev, [k]: v }));
 
     const addAllowance = () => {
         if (!newAllowance.name || !newAllowance.amount) return;
@@ -331,9 +339,9 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
         setNewAllowance({ name: '', amount: '' });
     };
     const removeAllowance = (i: number) =>
-        set('default_allowances', form.default_allowances.filter((_: any, idx: number) => idx !== i));
+        set('default_allowances', form.default_allowances.filter((_, idx: number) => idx !== i));
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.SyntheticEvent) => {
         e.preventDefault();
         const payload = {
             ...form,
@@ -346,8 +354,13 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
             else await create.mutateAsync(payload);
             toast(t('common:success'));
             onClose();
-        } catch {
-            toast(t('common:error'));
+        } catch (cause) {
+            const err = asApiError(cause);
+            const data = err.response?.data || err.response || err.data;
+            const msg = (data?.details && Array.isArray(data.details))
+                ? data.details.map((d) => `${d.field ? d.field + ': ' : ''}${d.message}`).join('; ')
+                : (data?.message || err.message || t('common:error'));
+            toast(msg);
         }
     };
 
@@ -379,17 +392,17 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
                             <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('departments:level')}</label>
                             <select value={form.level} onChange={e => set('level', Number(e.target.value))}
                                 className="w-full p-2.5 border border-outline-variant/30 rounded-xl text-sm focus:border-secondary bg-white">
-                                {Object.entries(levelMeta).map(([k, v]: any) => (
+                                {Object.entries(levelMeta).map(([k, v]) => (
                                     <option key={k} value={k}>{v.label}</option>
                                 ))}
                             </select>
                         </div>
-                        
+
                         {/* Manager Selection */}
                         <div className="col-span-2">
                             <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('departments:manager')}</label>
                             <SearchableSelect
-                                options={employees.map((emp: any) => ({
+                                options={employees.map((emp) => ({
                                     value: emp._id,
                                     label: `${emp.full_name} (${emp.employee_code})`
                                 }))}
@@ -404,7 +417,7 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
                             <select value={form.parent_id} onChange={e => set('parent_id', e.target.value)}
                                 className="w-full p-2.5 border border-outline-variant/30 rounded-xl text-sm focus:border-secondary bg-white">
                                 <option value="">{t('departments:none_top_level')}</option>
-                                {flatDepts.filter((d: any) => d._id !== initial?._id).map((d: any) => (
+                                {flatDepts.filter((d) => d._id !== initial?._id).map((d) => (
                                     <option key={d._id} value={d._id}>{d.department_name}{d.department_code ? ` (${d.department_code})` : ''}</option>
                                 ))}
                             </select>
@@ -421,7 +434,7 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
                     <div>
                         <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-2">{t('departments:default_allowances')}</label>
                         <div className="space-y-1.5 mb-2">
-                            {form.default_allowances.map((a: any, i: number) => (
+                            {form.default_allowances.map((a, i: number) => (
                                 <div key={i} className="flex items-center gap-2 bg-surface/60 rounded-lg px-3 py-1.5 text-sm">
                                     <span className="flex-1 font-semibold text-primary-container">{a.name}</span>
                                     <span className="font-bold text-secondary">{a.amount.toLocaleString()} VND</span>
@@ -446,7 +459,7 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
 
                 <div className="p-5 border-t border-outline-variant/20 flex justify-end gap-3">
                     <button type="button" onClick={onClose} className="px-4 py-2 border border-outline-variant/30 rounded-xl text-sm font-bold text-outline hover:bg-surface">{t('common:cancel')}</button>
-                    <button onClick={handleSubmit as any} disabled={isPending}
+                    <button onClick={handleSubmit} disabled={isPending}
                         className="flex items-center gap-2 px-6 py-2 bg-secondary text-white rounded-xl text-sm font-black hover:bg-secondary-container disabled:opacity-50 shadow-sm transition-all">
                         {isPending ? <Loader2 size={16} className="animate-spin" /> : null}
                         {isEdit ? t('departments:save_changes') : t('departments:add_department')}
@@ -460,7 +473,7 @@ function DeptFormModal({ initial, onClose, t, levelMeta, flatDepts }: { initial?
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function Departments() {
     const { t } = useTranslation();
-    
+
     const LEVEL_META: Record<number, { label: string; color: string }> = {
         0: { label: t('departments:level_0'), color: 'bg-indigo-100 text-indigo-700' },
         1: { label: t('departments:level_1'), color: 'bg-emerald-100 text-emerald-700' },
@@ -475,16 +488,16 @@ export default function Departments() {
 
     const [showForm, setShowForm] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
-    const [editTarget, setEditTarget] = useState<any>(null);
-    const [transferTarget, setTransferTarget] = useState<any>(null);
-    const [viewEmployeesTarget, setViewEmployeesTarget] = useState<any>(null);
-    const [deleteConfirm, setDeleteConfirm] = useState<any>(null);
+    const [editTarget, setEditTarget] = useState<Department | null>(null);
+    const [transferTarget, setTransferTarget] = useState<Department | null>(null);
+    const [viewEmployeesTarget, setViewEmployeesTarget] = useState<Department | null>(null);
+    const [deleteConfirm, setDeleteConfirm] = useState<Department | null>(null);
 
     // Xử lý highlightDept từ navigation state
     useEffect(() => {
         const highlight = location.state?.highlightDept;
         if (highlight && flatDepts.length > 0) {
-            const found = flatDepts.find((d: any) => d.department_name === highlight);
+            const found = flatDepts.find((d) => d.department_name === highlight);
             if (found) {
                 setViewEmployeesTarget(found);
             }
@@ -504,13 +517,13 @@ export default function Departments() {
     };
 
     // Recursive search filter
-    const filterTree = (nodes: any[], query: string): any[] => {
+    const filterTree = (nodes: Department[], query: string): Department[] => {
         if (!query) return nodes;
-        return nodes.reduce((acc: any[], node: any) => {
-            const matches = node.department_name.toLowerCase().includes(query.toLowerCase()) || 
-                          node.department_code?.toLowerCase().includes(query.toLowerCase());
+        return nodes.reduce((acc: Department[], node: Department) => {
+            const matches = node.department_name.toLowerCase().includes(query.toLowerCase()) ||
+                node.department_code?.toLowerCase().includes(query.toLowerCase());
             const filteredChildren = filterTree(node.children || [], query);
-            
+
             if (matches || filteredChildren.length > 0) {
                 acc.push({ ...node, children: filteredChildren, forceOpen: !!query });
             }
@@ -531,7 +544,7 @@ export default function Departments() {
                         <div className="h-4 w-[1px] bg-outline-variant/30 hidden md:block" />
                         <div className="relative group hidden md:block flex-1 max-w-xs">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-secondary transition-colors" size={14} />
-                            <input 
+                            <input
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                                 placeholder={t('departments:search_placeholder')}
@@ -574,13 +587,13 @@ export default function Departments() {
                             <p className="text-sm mt-1">{t('departments:try_another')}</p>
                         </div>
                     ) : (
-                        filteredTree.map((node: any) => (
+                        filteredTree.map((node) => (
                             <TreeNode key={node._id} node={node}
                                 t={t} levelMeta={LEVEL_META}
-                                onEdit={(n: any) => { setEditTarget(n); setShowForm(true); }}
-                                onDelete={(n: any) => setDeleteConfirm(n)}
-                                onTransfer={(n: any) => setTransferTarget(n)}
-                                onViewEmployees={(n: any) => setViewEmployeesTarget(n)}
+                                onEdit={(n) => { setEditTarget(n); setShowForm(true); }}
+                                onDelete={(n) => setDeleteConfirm(n)}
+                                onTransfer={(n) => setTransferTarget(n)}
+                                onViewEmployees={(n) => setViewEmployeesTarget(n)}
                             />
                         ))
                     )}

@@ -12,17 +12,17 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useScheduling } from '../features/scheduling/hooks/useScheduling';
-import { ShiftLegend, SHIFT_COLORS } from '../features/scheduling/components/ShiftLegend';
+import { SHIFT_COLORS } from '../features/scheduling/shiftColors';
+import { ShiftLegend } from '../features/scheduling/components/ShiftLegend';
 import { ShiftFormModal } from '../features/scheduling/components/ShiftFormModal';
 import { AssignModal } from '../features/scheduling/components/AssignModal';
 import { BulkAssignModal } from '../features/scheduling/components/BulkAssignModal';
-import { Shift } from '../features/scheduling/types';
+import { Shift, ShiftAssignment } from '../features/scheduling/types';
 
 export default function Scheduling() {
     const {
         t,
         i18n,
-        weekOffset,
         setWeekOffset,
         searchQuery,
         setSearchQuery,
@@ -70,11 +70,11 @@ export default function Scheduling() {
     const holidayMap = useMemo(() => {
         return new Map<string, string>(
             (timeConfig?.holidays || [])
-                .map((holiday: any): [string, string] | null => {
+                .map((holiday: string | { date: string; name: string }): [string, string] | null => {
                     const rawDate = typeof holiday === 'string' ? holiday : holiday?.date;
                     if (!rawDate) return null;
                     const dateStr = new Date(rawDate).toISOString().split('T')[0];
-                    return [dateStr, holiday?.name || 'Holiday'];
+                    return [dateStr, (typeof holiday !== 'string' && holiday?.name) || 'Holiday'];
                 })
                 .filter((entry: [string, string] | null): entry is [string, string] => entry !== null)
         );
@@ -101,12 +101,12 @@ export default function Scheduling() {
 
     // Build schedule grid: { [shiftId]: { [dayIndex]: assignments[] } }
     const scheduleGrid = useMemo(() => {
-        const grid: Record<string, Record<number, any[]>> = {};
+        const grid: Record<string, Record<number, ShiftAssignment[]>> = {};
         shifts.forEach((s: Shift) => {
             grid[s._id] = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
         });
 
-        assignments.forEach((a: any) => {
+        assignments.forEach((a) => {
             const shiftId = typeof a.shift_id === 'object' ? a.shift_id?._id : a.shift_id;
             const workDate = new Date(a.work_date);
             const dow = workDate.getDay();
@@ -140,7 +140,7 @@ export default function Scheduling() {
                             setShiftFormData({ shift_name: '', start_time: '08:00', end_time: '17:00', standard_hours: 8, break_mins: 30, min_work_mins_for_break: 240 });
                             setShowShiftForm(true);
                         }}
-                        className="px-4 py-2 bg-secondary text-white hover:bg-secondary-container rounded-xl text-xs font-black shadow-lg shadow-secondary/20 flex items-center gap-2 transition-all"
+                        className="px-4 h-10 bg-secondary text-white hover:bg-secondary-container rounded-lg text-[13px] font-bold shadow-sm flex items-center gap-2 transition-all"
                     >
                         <Plus size={14} />
                         {t('scheduling:new_shift')}
@@ -226,7 +226,7 @@ export default function Scheduling() {
                                 <p className="text-outline text-sm">{t('scheduling:no_shifts_display')}</p>
                             </div>
                         ) : (
-                            <table className="w-full h-full table-fixed">
+                            <table className="w-full min-w-[58rem] h-full table-fixed">
                                 <thead>
                                     <tr className="bg-surface/50 border-b border-outline-variant/20">
                                         <th className="w-32 px-4 py-4 text-[10px] font-black text-outline uppercase tracking-widest text-left border-r border-outline-variant/10">
@@ -301,7 +301,7 @@ export default function Scheduling() {
                                                         >
                                                             {dayKind.type !== 'workday' && (
                                                                 <span className={cn(
-                                                                    'absolute right-2 top-2 rounded px-1.5 py-0.5 text-[8px] font-black uppercase',
+                                                                    'self-start mb-1 rounded px-1.5 py-0.5 text-[10px] font-semibold',
                                                                     dayKind.type === 'holiday' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600',
                                                                 )}>
                                                                     {dayKind.type === 'holiday' ? 'Holiday' : 'Weekend'}
@@ -309,11 +309,11 @@ export default function Scheduling() {
                                                             )}
                                                             {dayAssignments.length > 0 ? (
                                                                 <>
-                                                                    <span className="text-[10px] font-black uppercase tracking-widest mb-2">
+                                                                    <span className="text-[11px] font-semibold mb-2">
                                                                         {dayAssignments.length} {t('scheduling:assigned')}
                                                                     </span>
                                                                     <div className="flex -space-x-2 mt-auto flex-wrap gap-y-1">
-                                                                        {dayAssignments.slice(0, 3).map((a: any, i: number) => {
+                                                                        {dayAssignments.slice(0, 3).map((a, i: number) => {
                                                                             const name = a.employee_id?.full_name || '?';
                                                                             const initials = name.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
                                                                             return (

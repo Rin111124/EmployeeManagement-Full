@@ -1,3 +1,5 @@
+import type { Contract } from '@/types/records';
+import { type ApiError } from '@/lib/apiError';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 import toast from '../lib/toast';
@@ -5,7 +7,7 @@ import toast from '../lib/toast';
 // Params được whitelist bởi contract.listQuery: page, limit, search, employee_id, from, to, status, type
 const LIST_ALLOWED = ['page', 'limit', 'search', 'employee_id', 'from', 'to', 'status', 'type'];
 
-function filterParams(params: Record<string, any>, allowed: string[]) {
+function filterParams(params: Record<string, unknown>, allowed: string[]) {
     const filtered = Object.fromEntries(
         Object.entries(params).filter(([k, v]) => allowed.includes(k) && v !== undefined && v !== null)
     );
@@ -14,12 +16,12 @@ function filterParams(params: Record<string, any>, allowed: string[]) {
 }
 
 // Danh sách hợp đồng (có thể lọc theo employee_id)
-export function useContracts(params?: Record<string, any>) {
+export function useContracts(params?: Record<string, unknown>) {
     return useQuery({
         queryKey: ['contracts', params],
         queryFn: async () => {
             const safe = filterParams(params || {}, LIST_ALLOWED);
-            const query = new URLSearchParams(safe as any).toString();
+            const query = new URLSearchParams(safe as Record<string, string>).toString();
             const res = await api.apiGet(`/contracts${query ? '?' + query : ''}`);
             const data = res?.data || res || {};
             const items = data?.items || data?.data || data;
@@ -34,7 +36,7 @@ export function useContracts(params?: Record<string, any>) {
 
 // Hợp đồng của một nhân viên cụ thể
 export function useEmployeeContracts(employeeId: string | undefined) {
-    return useQuery({
+    return useQuery<Contract[]>({
         queryKey: ['contracts', 'employee', employeeId],
         queryFn: async () => {
             const res = await api.apiGet(`/contracts?employee_id=${employeeId}&limit=20`);
@@ -91,14 +93,14 @@ export async function fetchContractHtml(id: string): Promise<string> {
 export function useCreateContract() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: any) => {
+        mutationFn: async (payload: object) => {
             return await api.apiPost('/contracts', payload);
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['contracts'] });
             toast('Contract created successfully');
         },
-        onError: (err: any) => {
+        onError: (err: ApiError) => {
             toast('Failed to create contract: ' + (err?.message || 'Error'));
         }
     });
@@ -107,14 +109,14 @@ export function useCreateContract() {
 export function useUpdateContract() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async ({ id, payload }: { id: string, payload: any }) => {
+        mutationFn: async ({ id, payload }: { id: string, payload: object }) => {
             return await api.apiPatch(`/contracts/${id}`, payload);
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['contracts'] });
             toast('Contract updated successfully');
         },
-        onError: (err: any) => {
+        onError: (err: ApiError) => {
             toast('Failed to update contract: ' + (err?.message || 'Error'));
         }
     });
@@ -130,7 +132,7 @@ export function useUpdateContractStatus() {
             queryClient.invalidateQueries({ queryKey: ['contracts'] });
             toast('Contract status updated');
         },
-        onError: (err: any) => {
+        onError: (err: ApiError) => {
             toast('Failed to update status: ' + (err?.message || 'Error'));
         }
     });
@@ -146,7 +148,7 @@ export function useDeleteContract() {
             queryClient.invalidateQueries({ queryKey: ['contracts'] });
             toast('Contract deleted successfully');
         },
-        onError: (err: any) => {
+        onError: (err: ApiError) => {
             toast('Failed to delete contract: ' + (err?.response?.data?.message || err?.message || 'Error'));
         }
     });

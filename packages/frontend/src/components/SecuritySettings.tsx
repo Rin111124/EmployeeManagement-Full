@@ -1,4 +1,6 @@
+import { asApiError } from '@/lib/apiError';
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     ShieldCheck,
     ShieldAlert,
@@ -26,6 +28,7 @@ interface SessionItem {
 }
 
 export default function SecuritySettings() {
+    const { t } = useTranslation();
     const [isEnabled, setIsEnabled] = useState(false);
     const [loading, setLoading] = useState(true);
 
@@ -52,7 +55,7 @@ export default function SecuritySettings() {
             setLoading(true);
             const res = await api.apiGet('/auth/2fa/status');
             setIsEnabled(Boolean(res?.data?.enabled));
-        } catch (_err) {
+        } catch {
             // ignore
         } finally {
             setLoading(false);
@@ -64,7 +67,7 @@ export default function SecuritySettings() {
             setLoadingSessions(true);
             const res = await api.apiGet('/auth/sessions');
             setSessions(res?.data || []);
-        } catch (_err) {
+        } catch {
             // ignore
         } finally {
             setLoadingSessions(false);
@@ -83,8 +86,9 @@ export default function SecuritySettings() {
             setSetupData(res?.data || null);
             setRecoveryCodes([]);
             setVerifyCode('');
-        } catch (err: any) {
-            toast(err?.message || 'Không thể khởi tạo 2FA');
+        } catch (cause) {
+            const err = asApiError(cause);
+            toast(err?.message || t('security:failed_init_2fa'));
         } finally {
             setIsSubmitting(false);
         }
@@ -100,9 +104,10 @@ export default function SecuritySettings() {
             setIsEnabled(true);
             setRecoveryCodes(res?.data?.recovery_codes || []);
             setSetupData(null);
-            toast('Kích hoạt xác thực 2 bước (2FA) thành công!');
-        } catch (err: any) {
-            toast(err?.message || 'Mã xác thực không hợp lệ');
+            toast(t('security:success_enable_2fa'));
+        } catch (cause) {
+            const err = asApiError(cause);
+            toast(err?.message || t('security:invalid_verify_code'));
         } finally {
             setIsSubmitting(false);
         }
@@ -120,26 +125,28 @@ export default function SecuritySettings() {
             setShowDisableModal(false);
             setDisablePassword('');
             setDisableCode('');
-            toast('Đã tắt xác thực 2 bước');
-        } catch (err: any) {
-            toast(err?.message || 'Mật khẩu hoặc mã OTP không chính xác');
+            toast(t('security:success_disable_2fa'));
+        } catch (cause) {
+            const err = asApiError(cause);
+            toast(err?.message || t('security:invalid_password_or_otp'));
         } finally {
             setIsSubmitting(false);
         }
     };
 
     const handleRevokeOtherSessions = async () => {
-        if (!window.confirm('Bạn có chắc chắn muốn đăng xuất khỏi tất cả các thiết bị khác?')) {
+        if (!window.confirm(t('security:confirm_revoke_others'))) {
             return;
         }
 
         try {
             setRevokingSessions(true);
             const res = await api.apiPost('/auth/sessions/revoke-others', {});
-            toast(`Đã đăng xuất ${res?.data?.revoked_count || 0} phiên đăng nhập khác`);
+            toast(t('security:revoked_count_toast', { count: res?.data?.revoked_count || 0 }));
             fetchSessions();
-        } catch (err: any) {
-            toast(err?.message || 'Không thể đăng xuất các phiên khác');
+        } catch (cause) {
+            const err = asApiError(cause);
+            toast(err?.message || t('security:failed_revoke_others'));
         } finally {
             setRevokingSessions(false);
         }
@@ -162,10 +169,10 @@ export default function SecuritySettings() {
                         </div>
                         <div>
                             <h2 className="text-base font-extrabold text-primary-container">
-                                Xác thực 2 bước (Two-Factor Authentication - 2FA)
+                                {t('security:title_2fa')}
                             </h2>
                             <p className="text-xs text-outline">
-                                Bảo vệ tài khoản bằng mã bảo mật 6 số từ Google Authenticator hoặc Authy khi đăng nhập.
+                                {t('security:desc_2fa')}
                             </p>
                         </div>
                     </div>
@@ -175,11 +182,11 @@ export default function SecuritySettings() {
                             <Loader2 className="animate-spin text-outline" size={18} />
                         ) : isEnabled ? (
                             <span className="px-3 py-1 bg-emerald-100 text-emerald-800 text-xs font-black rounded-full uppercase tracking-wider">
-                                Đang bảo vệ
+                                {t('security:status_protected')}
                             </span>
                         ) : (
                             <span className="px-3 py-1 bg-amber-100 text-amber-800 text-xs font-black rounded-full uppercase tracking-wider">
-                                Chưa kích hoạt
+                                {t('security:status_unprotected')}
                             </span>
                         )}
                     </div>
@@ -193,10 +200,10 @@ export default function SecuritySettings() {
                                 <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={20} />
                                 <div>
                                     <h3 className="text-sm font-black text-amber-900 uppercase tracking-wide">
-                                        Lưu lại mã khôi phục dự phòng của bạn
+                                        {t('security:save_recovery_title')}
                                     </h3>
                                     <p className="text-xs text-amber-800 mt-1">
-                                        Các mã dưới đây là cách duy nhất để đăng nhập nếu bạn bị mất điện thoại. Mỗi mã chỉ dùng được một lần. Hãy sao chép và cất ở nơi an toàn.
+                                        {t('security:save_recovery_desc')}
                                     </p>
                                 </div>
                             </div>
@@ -215,13 +222,13 @@ export default function SecuritySettings() {
                                     className="px-4 py-2 bg-amber-600 text-white rounded-lg text-xs font-black flex items-center gap-1.5 hover:bg-amber-700 transition"
                                 >
                                     {copiedCodes ? <Check size={14} /> : <Copy size={14} />}
-                                    {copiedCodes ? 'Đã sao chép tất cả' : 'Sao chép 10 mã'}
+                                    {copiedCodes ? t('security:copied_all_codes') : t('security:copy_all_codes')}
                                 </button>
                                 <button
                                     onClick={() => setRecoveryCodes([])}
                                     className="px-4 py-2 bg-white border border-amber-300 text-amber-900 rounded-lg text-xs font-bold hover:bg-amber-100 transition"
                                 >
-                                    Tôi đã lưu an toàn
+                                    {t('security:saved_safely')}
                                 </button>
                             </div>
                         </div>
@@ -232,7 +239,7 @@ export default function SecuritySettings() {
                         <div className="p-6 bg-surface/50 border border-outline-variant/30 rounded-xl space-y-6">
                             <h3 className="text-sm font-black text-primary-container uppercase tracking-wide flex items-center gap-2">
                                 <QrCode size={18} className="text-secondary" />
-                                Quét mã QR vào ứng dụng xác thực
+                                {t('security:scan_qr_title')}
                             </h3>
 
                             <div className="flex flex-col md:flex-row items-center gap-6">
@@ -246,10 +253,10 @@ export default function SecuritySettings() {
 
                                 <div className="space-y-3 flex-1 text-xs">
                                     <p className="text-slate-600 font-medium">
-                                        1. Mở ứng dụng <strong>Google Authenticator</strong>, <strong>Authy</strong>, hoặc <strong>Microsoft Authenticator</strong> trên điện thoại.
+                                        {t('security:scan_qr_step1')}
                                     </p>
                                     <p className="text-slate-600 font-medium">
-                                        2. Quét mã QR bên cạnh hoặc nhập khóa bí mật thủ công nếu không thể quét:
+                                        {t('security:scan_qr_step2')}
                                     </p>
                                     <div className="flex items-center gap-2 p-2.5 bg-white border border-outline-variant/30 rounded-lg font-mono font-bold text-primary-container text-xs">
                                         <Key size={14} className="text-secondary shrink-0" />
@@ -260,11 +267,11 @@ export default function SecuritySettings() {
                                             className="ml-auto text-secondary hover:text-secondary/80 font-bold flex items-center gap-1 text-[11px]"
                                         >
                                             {copiedSecret ? <Check size={12} /> : <Copy size={12} />}
-                                            {copiedSecret ? 'Đã sao chép' : 'Sao chép'}
+                                            {copiedSecret ? t('security:copied_key') : t('security:copy_key')}
                                         </button>
                                     </div>
                                     <p className="text-slate-600 font-medium">
-                                        3. Nhập mã 6 số hiển thị trên điện thoại vào ô dưới để xác nhận:
+                                        {t('security:scan_qr_step3')}
                                     </p>
 
                                     <form onSubmit={handleConfirmSetup} className="flex gap-2 pt-2">
@@ -283,14 +290,14 @@ export default function SecuritySettings() {
                                             className="px-5 h-10 bg-primary-container text-white rounded-lg font-black text-xs uppercase tracking-wider hover:opacity-95 disabled:opacity-50 flex items-center gap-1.5"
                                         >
                                             {isSubmitting && <Loader2 className="animate-spin" size={14} />}
-                                            Xác nhận kích hoạt
+                                            {t('security:confirm_activation')}
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setSetupData(null)}
                                             className="px-4 h-10 bg-slate-100 text-slate-700 rounded-lg font-bold text-xs hover:bg-slate-200"
                                         >
-                                            Hủy
+                                            {t('security:cancel')}
                                         </button>
                                     </form>
                                 </div>
@@ -302,11 +309,11 @@ export default function SecuritySettings() {
                             <div>
                                 <p className="text-sm font-bold text-slate-800">
                                     {isEnabled
-                                        ? 'Tài khoản của bạn đang được bảo vệ an toàn bằng xác thực 2 bước.'
-                                        : 'Bạn chưa bật xác thực 2 bước. Hãy kích hoạt ngay để tránh nguy cơ rò rỉ mật khẩu.'}
+                                        ? t('security:protected_notice')
+                                        : t('security:unprotected_notice')}
                                 </p>
                                 <p className="text-xs text-outline mt-0.5">
-                                    Hỗ trợ Google Authenticator, Authy, Apple Keychain và các ứng dụng chuẩn RFC 6238.
+                                    {t('security:supported_apps')}
                                 </p>
                             </div>
 
@@ -315,7 +322,7 @@ export default function SecuritySettings() {
                                     onClick={() => setShowDisableModal(true)}
                                     className="px-4 py-2 bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-black hover:bg-rose-100 transition"
                                 >
-                                    Tắt 2FA
+                                    {t('security:disable_2fa_btn')}
                                 </button>
                             ) : (
                                 <button
@@ -324,7 +331,7 @@ export default function SecuritySettings() {
                                     className="px-5 py-2.5 bg-primary-container text-white rounded-lg text-xs font-black uppercase tracking-wider hover:opacity-95 transition flex items-center gap-1.5 shadow-md shadow-primary-container/10"
                                 >
                                     {isSubmitting && <Loader2 className="animate-spin" size={14} />}
-                                    Kích hoạt 2FA ngay
+                                    {t('security:enable_2fa_btn')}
                                 </button>
                             )}
                         </div>
@@ -341,15 +348,15 @@ export default function SecuritySettings() {
                                 <Lock size={20} />
                             </div>
                             <div>
-                                <h3 className="text-base font-extrabold text-slate-900">Tắt xác thực 2 bước</h3>
-                                <p className="text-xs text-slate-500">Nhập mật khẩu và mã OTP để xác nhận bạn là chủ sở hữu.</p>
+                                <h3 className="text-base font-extrabold text-slate-900">{t('security:modal_disable_title')}</h3>
+                                <p className="text-xs text-slate-500">{t('security:modal_disable_desc')}</p>
                             </div>
                         </div>
 
                         <form onSubmit={handleDisable2FA} className="space-y-3 pt-2">
                             <div>
                                 <label className="text-[11px] font-bold text-slate-700 uppercase" htmlFor="dis_pwd">
-                                    Mật khẩu tài khoản
+                                    {t('security:account_password')}
                                 </label>
                                 <input
                                     id="dis_pwd"
@@ -362,7 +369,7 @@ export default function SecuritySettings() {
                             </div>
                             <div>
                                 <label className="text-[11px] font-bold text-slate-700 uppercase" htmlFor="dis_otp">
-                                    Mã OTP 6 số hiện tại
+                                    {t('security:current_otp')}
                                 </label>
                                 <input
                                     id="dis_otp"
@@ -382,7 +389,7 @@ export default function SecuritySettings() {
                                     onClick={() => setShowDisableModal(false)}
                                     className="px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-200"
                                 >
-                                    Đóng
+                                    {t('security:close')}
                                 </button>
                                 <button
                                     type="submit"
@@ -390,7 +397,7 @@ export default function SecuritySettings() {
                                     className="px-4 py-2 bg-rose-600 text-white rounded-lg text-xs font-black hover:bg-rose-700 disabled:opacity-50 flex items-center gap-1.5"
                                 >
                                     {isSubmitting && <Loader2 className="animate-spin" size={14} />}
-                                    Xác nhận tắt
+                                    {t('security:confirm_disable')}
                                 </button>
                             </div>
                         </form>
@@ -407,10 +414,10 @@ export default function SecuritySettings() {
                         </div>
                         <div>
                             <h2 className="text-base font-extrabold text-primary-container">
-                                Các phiên đăng nhập đang hoạt động
+                                {t('security:active_sessions_title')}
                             </h2>
                             <p className="text-xs text-outline">
-                                Danh sách các trình duyệt và thiết bị đang duy trì quyền truy cập vào tài khoản của bạn.
+                                {t('security:active_sessions_desc')}
                             </p>
                         </div>
                     </div>
@@ -419,7 +426,7 @@ export default function SecuritySettings() {
                         <button
                             onClick={fetchSessions}
                             disabled={loadingSessions}
-                            title="Làm mới danh sách"
+                            title={t('security:refresh_sessions')}
                             className="p-2 text-slate-500 hover:text-primary transition rounded-lg hover:bg-slate-100"
                         >
                             <RefreshCw size={16} className={loadingSessions ? 'animate-spin' : ''} />
@@ -431,7 +438,7 @@ export default function SecuritySettings() {
                                 className="px-3.5 py-1.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold hover:bg-rose-100 flex items-center gap-1.5 transition"
                             >
                                 {revokingSessions ? <Loader2 className="animate-spin" size={14} /> : <LogOut size={14} />}
-                                Đăng xuất các thiết bị khác
+                                {t('security:logout_other_devices')}
                             </button>
                         )}
                     </div>
@@ -443,7 +450,7 @@ export default function SecuritySettings() {
                             <Loader2 className="animate-spin text-secondary" size={24} />
                         </div>
                     ) : sessions.length === 0 ? (
-                        <p className="text-xs text-slate-500 italic text-center py-4">Chưa có phiên đăng nhập nào được ghi nhận.</p>
+                        <p className="text-xs text-slate-500 italic text-center py-4">{t('security:no_sessions')}</p>
                     ) : (
                         <div className="divide-y divide-slate-100">
                             {sessions.map((s, idx) => (
@@ -454,17 +461,17 @@ export default function SecuritySettings() {
                                         </div>
                                         <div>
                                             <p className="text-xs font-bold text-slate-800">
-                                                {s.user_agent ? s.user_agent.slice(0, 70) : 'Trình duyệt không xác định'}
+                                                {s.user_agent ? s.user_agent.slice(0, 70) : t('security:unknown_browser')}
                                             </p>
                                             <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                                IP: {s.ip || '127.0.0.1'} • Đăng nhập: {new Date(s.created_at).toLocaleString('vi-VN')}
+                                                {t('security:ip_label')}: {s.ip || '127.0.0.1'} • {t('security:logged_in_at')}: {new Date(s.created_at).toLocaleString('vi-VN')}
                                             </p>
                                         </div>
                                     </div>
                                     <div className="text-right">
                                         {idx === 0 && (
                                             <span className="px-2.5 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-black rounded-full uppercase">
-                                                Phiên gần nhất
+                                                {t('security:latest_session')}
                                             </span>
                                         )}
                                     </div>

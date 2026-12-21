@@ -1,14 +1,14 @@
-import React, { useState, useMemo } from 'react';
-import { 
-    FileCode, Plus, Search, Trash2, Edit2, 
+import React, { useState } from 'react';
+import {
+    FileCode, Plus, Search, Trash2, Edit2,
     Save, FileText, Layout, Info, CheckCircle2,
     ArrowLeft, Code2, Eye
 } from 'lucide-react';
-import { 
-    useContractTemplates, 
-    useCreateContractTemplate, 
-    useUpdateContractTemplate, 
-    useDeleteContractTemplate 
+import {
+    useContractTemplates,
+    useCreateContractTemplate,
+    useUpdateContractTemplate,
+    useDeleteContractTemplate
 } from '../hooks/useContractTemplates';
 import { cn } from '../lib/utils';
 import { useTranslation } from 'react-i18next';
@@ -22,7 +22,8 @@ export default function ContractTemplates() {
     const deleteTemplate = useDeleteContractTemplate();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingTemplate, setEditingTemplate] = useState<any>(null);
+    type Template = typeof formData & { _id: string };
+    const [editingTemplate, setEditingTemplate] = useState<Template | null>(null);
     const [previewMode, setPreviewMode] = useState(false);
     const [formData, setFormData] = useState({
         name: '',
@@ -32,7 +33,7 @@ export default function ContractTemplates() {
         is_default: false
     });
 
-    const handleOpenModal = (template?: any) => {
+    const handleOpenModal = (template?: Template) => {
         if (template) {
             setEditingTemplate(template);
             setFormData({
@@ -83,21 +84,21 @@ export default function ContractTemplates() {
                     </h1>
                     <p className="text-sm text-outline font-medium mt-0.5">{t('contractTemplates:description')}</p>
                 </div>
-                <button 
+                <button
                     onClick={() => handleOpenModal()}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-primary-container text-white rounded-xl text-xs font-black hover:opacity-90 transition-all shadow-lg shadow-primary-container/20"
+                    className="flex items-center gap-2 px-4 h-10 shrink-0 bg-secondary text-white rounded-lg text-[13px] font-bold hover:bg-secondary-container transition-colors shadow-sm"
                 >
                     <Plus size={16} /> {t('contractTemplates:create_template')}
                 </button>
             </div>
 
             {/* Content */}
-            <div className="bg-white rounded-3xl border border-outline-variant/30 shadow-sm overflow-hidden flex flex-col min-h-[500px]">
+            <div className="bg-white rounded-xl border border-outline-variant/30 shadow-sm overflow-hidden flex flex-col min-h-[500px]">
                 <div className="px-6 py-5 border-b border-outline-variant/10 flex flex-col sm:flex-row justify-between items-center gap-4">
                     <div className="relative w-full sm:w-80">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-outline" size={16} />
-                        <input 
-                            type="text" 
+                        <input
+                            type="text"
                             placeholder={t('contractTemplates:search_placeholder')}
                             className="w-full pl-10 pr-4 py-2 bg-surface rounded-xl border border-outline-variant/20 text-xs font-medium focus:outline-none focus:border-secondary/50 transition-colors"
                             value={search}
@@ -107,13 +108,13 @@ export default function ContractTemplates() {
                 </div>
 
                 <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {templates.map((template: any) => (
+                    {templates.map((template) => (
                         <div key={template._id} className="group relative bg-surface/30 rounded-2xl border border-outline-variant/20 p-5 hover:border-secondary/30 transition-all hover:shadow-md">
                             <div className="flex items-start justify-between mb-4">
                                 <div className="p-2 bg-white rounded-xl shadow-sm border border-outline-variant/10">
                                     <Layout size={20} className="text-secondary" />
                                 </div>
-                                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div className="flex gap-1">
                                     <button onClick={() => handleOpenModal(template)} className="p-1.5 hover:bg-amber-50 text-amber-600 rounded-lg transition-colors">
                                         <Edit2 size={14} />
                                     </button>
@@ -122,10 +123,10 @@ export default function ContractTemplates() {
                                     </button>
                                 </div>
                             </div>
-                            
+
                             <h3 className="font-black text-primary-container mb-1">{template.name}</h3>
-                            <p className="text-[10px] text-outline font-medium line-clamp-2 mb-4 h-8">{template.description || t('contractTemplates:no_description')}</p>
-                            
+                            <p className="text-[13px] text-outline font-medium line-clamp-2 mb-4 min-h-10">{template.description || t('contractTemplates:no_description')}</p>
+
                             <div className="flex items-center gap-2 mt-auto">
                                 <span className="px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-md text-[9px] font-black uppercase tracking-widest border border-indigo-100">
                                     {template.contract_type_match}
@@ -170,7 +171,7 @@ export default function ContractTemplates() {
                                 </div>
                             </div>
                             <div className="flex gap-2">
-                                <button 
+                                <button
                                     onClick={() => setPreviewMode(!previewMode)}
                                     className={cn(
                                         "flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all",
@@ -180,7 +181,7 @@ export default function ContractTemplates() {
                                     {previewMode ? <Code2 size={16} /> : <Eye size={16} />}
                                     {previewMode ? t('contractTemplates:view_code') : t('contractTemplates:preview')}
                                 </button>
-                                <button 
+                                <button
                                     onClick={handleSubmit}
                                     className="flex items-center gap-2 px-6 py-2 bg-primary-container text-white rounded-xl text-xs font-black hover:opacity-90 transition-all shadow-lg"
                                 >
@@ -195,8 +196,8 @@ export default function ContractTemplates() {
                                 <div className="w-80 border-r border-outline-variant/10 p-6 space-y-5 overflow-y-auto bg-surface/10">
                                     <div className="space-y-1.5">
                                         <label className="text-[10px] font-black text-outline uppercase tracking-widest">{t('contractTemplates:template_name')}</label>
-                                        <input 
-                                            type="text" 
+                                        <input
+                                            type="text"
                                             className="w-full h-10 px-3 bg-white rounded-xl border border-outline-variant/30 text-xs font-bold focus:outline-none focus:border-secondary transition-all"
                                             value={formData.name}
                                             onChange={e => setFormData({ ...formData, name: e.target.value })}
@@ -205,7 +206,7 @@ export default function ContractTemplates() {
                                     </div>
                                     <div className="space-y-1.5">
                                         <label className="text-[10px] font-black text-outline uppercase tracking-widest">{t('contractTemplates:form_description')}</label>
-                                        <textarea 
+                                        <textarea
                                             className="w-full h-20 px-3 py-2 bg-white rounded-xl border border-outline-variant/30 text-xs font-bold focus:outline-none focus:border-secondary transition-all resize-none"
                                             value={formData.description}
                                             onChange={e => setFormData({ ...formData, description: e.target.value })}
@@ -214,7 +215,7 @@ export default function ContractTemplates() {
                                     </div>
                                     <div className="space-y-1.5">
                                         <label className="text-[10px] font-black text-outline uppercase tracking-widest">{t('contractTemplates:target_contract_type')}</label>
-                                        <select 
+                                        <select
                                             className="w-full h-10 px-3 bg-white rounded-xl border border-outline-variant/30 text-xs font-bold focus:outline-none focus:border-secondary transition-all"
                                             value={formData.contract_type_match}
                                             onChange={e => setFormData({ ...formData, contract_type_match: e.target.value })}
@@ -227,8 +228,8 @@ export default function ContractTemplates() {
                                         </select>
                                     </div>
                                     <div className="flex items-center gap-2 p-3 bg-indigo-50/50 rounded-xl border border-indigo-100">
-                                        <input 
-                                            type="checkbox" 
+                                        <input
+                                            type="checkbox"
                                             id="is_default"
                                             className="w-4 h-4 rounded text-secondary"
                                             checked={formData.is_default}
@@ -244,20 +245,20 @@ export default function ContractTemplates() {
                                         </div>
                                         <div className="grid grid-cols-1 gap-1 max-h-56 overflow-y-auto pr-1">
                                             {[
-                                                'EMPLOYEE_NAME', 
-                                                'EMPLOYEE_NAME_EN', 
-                                                'EMPLOYEE_DOB', 
-                                                'EMPLOYEE_ID', 
+                                                'EMPLOYEE_NAME',
+                                                'EMPLOYEE_NAME_EN',
+                                                'EMPLOYEE_DOB',
+                                                'EMPLOYEE_ID',
                                                 'EMPLOYEE_ADDRESS',
                                                 'JOB_TITLE',
                                                 'JOB_TITLE_EN',
                                                 'DEPARTMENT',
-                                                'START_DATE', 
-                                                'END_DATE', 
-                                                'BASE_SALARY', 
-                                                'BASE_SALARY_WORDS', 
-                                                'CONTRACT_NUMBER', 
-                                                'COMPANY_NAME', 
+                                                'START_DATE',
+                                                'END_DATE',
+                                                'BASE_SALARY',
+                                                'BASE_SALARY_WORDS',
+                                                'CONTRACT_NUMBER',
+                                                'COMPANY_NAME',
                                                 'COMPANY_REPRESENTATIVE',
                                                 'COMPANY_POSITION',
                                                 'COMPANY_ADDRESS',
@@ -291,7 +292,7 @@ export default function ContractTemplates() {
                                 {previewMode ? (
                                     <div className="w-full h-full p-8 bg-surface/30 overflow-y-auto">
                                         <div className="w-full h-full bg-white shadow-2xl rounded-lg mx-auto overflow-hidden">
-                                            <iframe 
+                                            <iframe
                                                 srcDoc={(() => {
                                                     let html = formData.html_content;
                                                     const sample: Record<string, string> = {
@@ -322,7 +323,7 @@ export default function ContractTemplates() {
                                                         html = html.replace(regex, val);
                                                     });
                                                     return html;
-                                                })()} 
+                                                })()}
                                                 sandbox=""
                                                 className="w-full h-full border-none"
                                                 title={t('contractTemplates:template_preview')}
@@ -330,7 +331,7 @@ export default function ContractTemplates() {
                                         </div>
                                     </div>
                                 ) : (
-                                    <textarea 
+                                    <textarea
                                         id="template-editor"
                                         className="w-full h-full p-8 font-mono text-xs text-primary-container bg-white focus:outline-none resize-none leading-relaxed"
                                         value={formData.html_content}
@@ -364,7 +365,7 @@ const defaultTemplateHtml = `<!DOCTYPE html>
         <div>\u0110\u1ed9c l\u1eadp - T\u1ef1 do - H\u1ea1nh ph\u00fac</div>
         <hr style="width: 150px;">
     </div>
-    
+
     <div class="title">H\u1ee2P \u0110\u1ed2NG LAO \u0110\u1ed8NG</div>
     <div style="text-align: center; margin-bottom: 20px;">S\u1ed1: {{CONTRACT_NUMBER}}</div>
 

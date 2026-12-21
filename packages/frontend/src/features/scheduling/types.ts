@@ -1,9 +1,18 @@
+import type { Employee } from '../employees/types';
+
+type DepartmentRef = string | { name?: string; department_name?: string };
+export type ScheduledEmployee = Omit<Employee, 'department'> & {
+    department?: DepartmentRef;
+    department_id?: DepartmentRef;
+};
+
 export interface Shift {
     _id: string;
     shift_name: string;
     start_time: string;
     end_time: string;
     standard_hours: number;
+    is_night_shift?: boolean;
     break_mins?: number;
     min_work_mins_for_break?: number;
     description?: string;

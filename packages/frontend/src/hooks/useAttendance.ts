@@ -1,10 +1,11 @@
+import type { AttendanceRecord } from '@/types/records';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 
 // Params được whitelist bởi historyQuerySchema: page, limit (max 100), employee_id, device_id, from, to
 const HISTORY_ALLOWED = ['page', 'limit', 'employee_id', 'device_id', 'from', 'to'];
 
-function filterParams(params: Record<string, any>, allowed: string[]) {
+function filterParams(params: Record<string, unknown>, allowed: string[]) {
     const filtered = Object.fromEntries(
         Object.entries(params).filter(([k, v]) => allowed.includes(k) && v !== undefined && v !== null)
     );
@@ -14,13 +15,13 @@ function filterParams(params: Record<string, any>, allowed: string[]) {
 }
 
 // Get attendance history
-export const useAttendanceHistory = (params?: Record<string, any>) => {
-    return useQuery<any, Error>({
+export const useAttendanceHistory = (params?: Record<string, unknown>) => {
+    return useQuery<{ items: AttendanceRecord[]; pagination?: { page: number; total: number; total_pages: number; limit: number } }, Error>({
         queryKey: ['attendance', 'history', params],
         queryFn: async () => {
             try {
                 const safe = filterParams(params || {}, HISTORY_ALLOWED);
-                const query = new URLSearchParams(safe as any).toString();
+                const query = new URLSearchParams(safe as Record<string, string>).toString();
                 const url = `/attendance/history${query ? '?' + query : ''}`;
                 const res = await api.apiGet(url);
                 const payload = res?.data || res || {};
@@ -63,7 +64,7 @@ export const useMonthlyAttendanceReport = (year: number, month: number) => {
 
 export const useCreateAttendance = () => {
     return useMutation({
-        mutationFn: async (payload: any) => {
+        mutationFn: async (payload: object) => {
             const res = await api.apiPost('/attendance', payload);
             return res?.data || res;
         },
@@ -72,7 +73,7 @@ export const useCreateAttendance = () => {
 
 export const useUpdateAttendance = () => {
     return useMutation({
-        mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+        mutationFn: async ({ id, payload }: { id: string; payload: object }) => {
             const res = await api.apiPatch(`/attendance/${id}`, payload);
             return res?.data || res;
         },
@@ -85,7 +86,7 @@ export const useSuspiciousAttendances = (params?: { page?: number; limit?: numbe
         queryKey: ['attendance', 'suspicious', params],
         queryFn: async () => {
             try {
-                const query = new URLSearchParams(params as any).toString();
+                const query = new URLSearchParams(params as Record<string, string>).toString();
                 const res = await api.apiGet(`/attendance/suspicious${query ? '?' + query : ''}`);
                 const payload = res?.data || res || {};
                 return {
@@ -105,7 +106,9 @@ export const useReviewAttendance = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: async ({ id, action, review_note }: { id: string; action: 'approve' | 'reject'; review_note?: string }) => {
-            const res = await api.apiPatch(`/attendance/${id}/review`, { action, review_note });
+            const res = await api.apiPatch(`/attendance/${id}/review`, {
+                decision: action === 'approve' ? 'approved' : 'rejected', reason: review_note,
+            });
             return res?.data || res;
         },
         onSuccess: () => {

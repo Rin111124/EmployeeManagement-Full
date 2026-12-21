@@ -1,3 +1,6 @@
+import type { Asset } from '@/types/records';
+import type { LucideIcon } from 'lucide-react';
+import { asApiError } from '@/lib/apiError';
 import React, { useMemo, useState } from 'react';
 import {
     Laptop, Tablet, Smartphone, HardDrive, Monitor, Printer, Search, Plus,
@@ -6,6 +9,7 @@ import {
 import { useAssets, useCreateAsset, useUpdateAsset, useDeleteAsset } from '../hooks/useAssets';
 import { useEmployees } from '../features/employees/hooks/useEmployees';
 import { cn } from '../lib/utils';
+import toast from '../lib/toast';
 import { useTranslation } from 'react-i18next';
 import SearchableSelect from '../components/ui/SearchableSelect';
 
@@ -13,7 +17,7 @@ import SearchableSelect from '../components/ui/SearchableSelect';
 const CATEGORIES = ['Laptop', 'Desktop', 'Mobile', 'Tablet', 'Storage', 'Peripherals', 'Other'];
 const STATUSES = ['Available', 'Assigned', 'Maintenance', 'Broken', 'Lost', 'Retired'];
 
-const CATEGORY_ICONS: Record<string, any> = {
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
     Laptop,
     Desktop: Monitor,
     Mobile: Smartphone,
@@ -51,13 +55,13 @@ function toDateInput(value?: string) {
     return new Date(value).toISOString().slice(0, 10);
 }
 
-function normalizeAssetForm(asset: any) {
+function normalizeAssetForm(asset: Asset) {
     return {
         asset_name: asset.asset_name || asset.name || '',
         category: asset.category || 'Other',
         serial_number: asset.serial_number || '',
         status: asset.status || 'Available',
-        assigned_to: asset.assigned_to?._id || asset.assigned_to || '',
+        assigned_to: typeof asset.assigned_to === 'string' ? asset.assigned_to : asset.assigned_to?._id || '',
         assigned_date: toDateInput(asset.assigned_date),
         purchase_date: toDateInput(asset.purchase_date),
         purchase_cost: asset.purchase_cost || 0,
@@ -87,7 +91,7 @@ export default function Assets() {
     const [category, setCategory] = useState('');
     const [status, setStatus] = useState('');
     const [modalOpen, setModalOpen] = useState(false);
-    const [editingAsset, setEditingAsset] = useState<any>(null);
+    const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
     const [form, setForm] = useState(emptyForm);
 
     const { data: assets = [], isLoading } = useAssets({ search, category, status, limit: 100 });
@@ -112,7 +116,7 @@ export default function Assets() {
         setModalOpen(true);
     };
 
-    const openEdit = (asset: any) => {
+    const openEdit = (asset: Asset) => {
         setEditingAsset(asset);
         setForm(normalizeAssetForm(asset));
         setModalOpen(true);
@@ -131,13 +135,23 @@ export default function Assets() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        const payload = cleanPayload(form);
-        if (editingAsset) {
-            await updateAsset.mutateAsync({ id: editingAsset._id, payload });
-        } else {
-            await createAsset.mutateAsync(payload);
+        try {
+            const payload = cleanPayload(form);
+            if (editingAsset) {
+                await updateAsset.mutateAsync({ id: editingAsset._id, payload });
+            } else {
+                await createAsset.mutateAsync(payload);
+            }
+            toast(t('common:success'));
+            setModalOpen(false);
+        } catch (cause) {
+            const err = asApiError(cause);
+            const data = err.response?.data || err.response || err.data;
+            const msg = (data?.details && Array.isArray(data.details))
+                ? data.details.map((d) => `${d.field ? d.field + ': ' : ''}${d.message}`).join('; ')
+                : (data?.message || err.message || t('common:error'));
+            toast(msg);
         }
-        setModalOpen(false);
     };
 
     const handleDelete = (id: string) => {
@@ -153,7 +167,7 @@ export default function Assets() {
                     <h1 className="text-2xl font-extrabold text-primary-container tracking-tight">{t('assets:title')}</h1>
                     <p className="text-sm text-outline font-medium mt-0.5">{t('assets:description')}</p>
                 </div>
-                <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2 bg-primary-container text-white rounded-lg text-xs font-bold hover:opacity-90 transition-all shadow-sm shadow-primary-container/20">
+                <button onClick={openCreate} className="flex items-center gap-2 px-4 h-10 bg-secondary text-white rounded-lg text-[13px] font-bold hover:bg-secondary-container transition-all shadow-sm">
                     <Plus size={14} /> {t('assets:add_asset')}
                 </button>
             </div>
@@ -191,7 +205,7 @@ export default function Assets() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    {assets.map((asset: any) => {
+                    {assets.map((asset: Asset) => {
                         const Icon = CATEGORY_ICONS[asset.category] || HardDrive;
                         return (
                             <div key={asset._id} className="bg-white rounded-lg border border-outline-variant/30 shadow-sm hover:shadow-md transition-all group">
@@ -211,7 +225,7 @@ export default function Assets() {
                                     <p className="text-[10px] font-mono text-outline uppercase tracking-widest mt-0.5">SN: {asset.serial_number || 'UNKNOWN'}</p>
 
                                     <div className="mt-6 pt-4 border-t border-outline-variant/10 space-y-3">
-                                        <InfoRow icon={User} label={t('assets:assigned_to')} value={asset.assigned_to?.full_name || t('assets:unassigned')} />
+                                        <InfoRow icon={User} label={t('assets:assigned_to')} value={(typeof asset.assigned_to === 'object' && asset.assigned_to?.full_name) || t('assets:unassigned')} />
                                         <InfoRow icon={Calendar} label={t('assets:purchase_date')} value={asset.purchase_date ? new Date(asset.purchase_date).toLocaleDateString(dateLocale) : '-'} />
                                         <InfoRow icon={MapPin} label="Location" value={asset.location || '-'} />
                                         <InfoRow icon={BadgeDollarSign} label="Cost" value={asset.purchase_cost ? new Intl.NumberFormat(dateLocale).format(asset.purchase_cost) : '-'} />
@@ -219,7 +233,7 @@ export default function Assets() {
                                 </div>
                                 <div className="px-5 py-3 bg-surface/30 border-t border-outline-variant/10 flex justify-between items-center rounded-b-lg">
                                     <span className="text-[10px] font-bold text-outline-variant">{String(t(`assets:categories.${String(asset.category || '').toLowerCase()}`, asset.category || 'Other'))}</span>
-                                    <span className="text-[10px] font-black text-secondary uppercase tracking-widest">{asset.assigned_to?.employee_code || 'UNASSIGNED'}</span>
+                                    <span className="text-[10px] font-black text-secondary uppercase tracking-widest">{(typeof asset.assigned_to === 'object' && asset.assigned_to?.employee_code) || 'UNASSIGNED'}</span>
                                 </div>
                             </div>
                         );
@@ -243,7 +257,7 @@ export default function Assets() {
                             <div className="md:col-span-1">
                                 <label className="block text-[11px] font-bold text-outline uppercase tracking-wider mb-1">Assigned employee</label>
                                 <SearchableSelect
-                                    options={employees.map((emp: any) => ({ value: emp._id, label: `${emp.full_name} (${emp.employee_code})` }))}
+                                    options={employees.map((emp) => ({ value: emp._id, label: `${emp.full_name} (${emp.employee_code})` }))}
                                     value={form.assigned_to}
                                     onChange={(v) => setField('assigned_to', v)}
                                     placeholder={t('assets:unassigned')}
@@ -274,7 +288,7 @@ export default function Assets() {
     );
 }
 
-function InfoRow({ icon: Icon, label, value }: { icon: any; label: string; value: React.ReactNode }) {
+function InfoRow({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: React.ReactNode }) {
     return (
         <div className="flex items-center gap-2.5 text-xs">
             <Icon size={14} className="text-outline shrink-0" />
@@ -286,7 +300,7 @@ function InfoRow({ icon: Icon, label, value }: { icon: any; label: string; value
     );
 }
 
-function FormField({ label, value, onChange, type = 'text', required = false }: any) {
+function FormField({ label, value, onChange, type = 'text', required = false }: { label: string; value: string | number; onChange: (value: string) => void; type?: string; required?: boolean }) {
     return (
         <label>
             <span className="block text-[11px] font-bold text-outline uppercase tracking-wider mb-1">{label}{required ? ' *' : ''}</span>
@@ -302,13 +316,13 @@ function FormField({ label, value, onChange, type = 'text', required = false }: 
     );
 }
 
-function SelectField({ label, value, onChange, options, emptyLabel }: any) {
+function SelectField({ label, value, onChange, options, emptyLabel }: { label: string; value: string; onChange: (value: string) => void; options: (string | { label: string; value: string })[]; emptyLabel?: string }) {
     return (
         <label>
             <span className="block text-[11px] font-bold text-outline uppercase tracking-wider mb-1">{label}</span>
             <select value={value} onChange={(e) => onChange(e.target.value)} className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary">
                 {emptyLabel && <option value="">{emptyLabel}</option>}
-                {options.map((option: any) => {
+                {options.map((option) => {
                     const normalized = typeof option === 'string' ? { value: option, label: option } : option;
                     return <option key={normalized.value} value={normalized.value}>{normalized.label}</option>;
                 })}

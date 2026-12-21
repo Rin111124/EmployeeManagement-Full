@@ -16,6 +16,8 @@ export interface Device {
   id: string;
   _id?: string;
   device_name: string;
+  device_id?: string;
+  device_token?: string;
   ip_address: string;
   port: number;
   location: string;
@@ -26,7 +28,7 @@ export interface Device {
 }
 
 const deviceService = {
-  getDevices: async (params?: any) => {
+  getDevices: async (params?: Record<string, string>) => {
     const qs = params ? new URLSearchParams(params).toString() : '';
     return apiGet(`/devices${qs ? '?' + qs : ''}`);
   },
