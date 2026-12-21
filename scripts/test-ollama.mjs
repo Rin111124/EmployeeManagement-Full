@@ -1,5 +1,7 @@
-async function testOllama() {
-    const prompt = [
+import { pathToFileURL } from 'node:url';
+
+export function samplePrompt() {
+    return [
         'Bạn là trợ lý nhân sự thông minh nội bộ của công ty. Tuyệt đối chỉ trả lời bằng 100% tiếng Việt tự nhiên, chuyên nghiệp và lịch sự. Dựa chính xác vào dữ liệu JSON được cung cấp, không bịa đặt thêm số liệu.',
         'Intent: attendance_stats',
         'Câu hỏi: Hôm nay có ai đi muộn không?',
@@ -14,7 +16,10 @@ async function testOllama() {
             ]
         })
     ].join('\n\n');
+}
 
+async function testOllama() {
+    const prompt = samplePrompt();
     console.log('Sending request to Ollama on CPU (num_gpu: 0)...');
     const start = Date.now();
     const res = await fetch('http://localhost:11434/api/generate', {
@@ -43,5 +48,7 @@ async function testOllama() {
     }
 }
 
-testOllama().catch(console.error);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    testOllama().catch(console.error);
+}
 

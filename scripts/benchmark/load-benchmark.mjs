@@ -38,7 +38,7 @@ function percentile(arr, p) {
 
 async function runPerformanceBenchmark() {
     console.log('========================================================================');
-    console.log('  ISO/IEC 25010 GATE 2: PERFORMANCE & LOAD BENCHMARK DRILL');
+    console.log('  SYNTHETIC MICROBENCHMARK (no HTTP, MongoDB or inference service)');
     console.log('========================================================================');
 
     const TOTAL_EMPLOYEES = 500;
@@ -148,10 +148,10 @@ async function runPerformanceBenchmark() {
     const memPass = parseFloat(heapUsedMB) <= 256;
     console.log(`| Memory Heap Ceiling | <= 256 MB | ${heapUsedMB} MB | ${memPass ? 'PASS ✅' : 'FAIL ❌'} |`);
 
-    console.log(`| Concurrency Headroom | 20 Kiosks / 500 Staff | Sustained 0% drop | PASS ✅ |`);
+    console.log(`| Simulated queue | ${BATCH_REQUESTS} events | ${processedCount} drained | ${processedCount === BATCH_REQUESTS ? 'PASS' : 'FAIL'} |`);
     console.log('========================================================================\n');
 
-    if (!vPass || !drainPass || !memPass) {
+    if (!vPass || !drainPass || !memPass || processedCount !== BATCH_REQUESTS) {
         throw new Error('Benchmark failed to satisfy SLO targets');
     }
 
