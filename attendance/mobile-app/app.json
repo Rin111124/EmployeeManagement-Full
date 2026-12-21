@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "mobileapp",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": false,
     "ios": {
       "supportsTablet": true
     },
@@ -31,7 +30,6 @@
     },
     "plugins": [
       "expo-router",
-      "./plugins/with-camera-compatible-preview",
       [
         "expo-camera",
         {

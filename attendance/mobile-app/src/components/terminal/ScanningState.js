@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, Animated, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { ScanFace } from 'lucide-react-native';
 
-export default function ScanningState() {
+export default function ScanningState({ prompt }) {
   const { width, height } = useWindowDimensions();
   const [scanLineAnim] = useState(() => new Animated.Value(0));
   const [pulseAnim] = useState(() => new Animated.Value(1));
@@ -78,7 +78,7 @@ export default function ScanningState() {
           <ActivityIndicator size="small" color="#10B981" />
           <View style={styles.statusTextBox}>
             <Text style={styles.statusTitle}>Đang phân tích đặc trưng...</Text>
-            <Text style={styles.statusSubtitle}>Vui lòng giữ yên và nhìn vào camera</Text>
+            <Text style={styles.statusSubtitle}>{prompt || 'Vui lòng giữ yên và nhìn vào camera'}</Text>
           </View>
         </View>
       </View>
@@ -151,17 +151,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
     paddingVertical: 14,
-    paddingHorizontal: 22,
-    borderRadius: 22,
+    paddingHorizontal: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: 'rgba(16, 185, 129, 0.3)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
+    shadowOpacity: 0.18,
     shadowRadius: 12,
-    elevation: 8,
+    elevation: 5,
   },
   statusTextBox: {
     flexDirection: 'column',
@@ -173,9 +173,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   statusSubtitle: {
-    color: '#94A3B8',
-    fontSize: 12,
+    color: '#BED0E6',
+    fontSize: 13,
     fontWeight: '500',
     marginTop: 2,
+    lineHeight: 18,
   },
 });

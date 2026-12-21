@@ -1,5 +1,4 @@
 import Constants from 'expo-constants';
-import * as Network from 'expo-network';
 
 const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 const debugLog = (...args) => {
@@ -29,7 +28,7 @@ export const getExpoHost = () => {
 /**
  * Kiểm tra xem 1 host IP có backend admin server (port 5000) đang phản hồi không
  */
-export const probeHost = async (target, timeoutMs = 800) => {
+export const probeHost = async (target, timeoutMs = 1200) => {
   if (!target || typeof target !== 'string') return false;
   let healthUrl;
   try {
@@ -82,7 +81,7 @@ const getDiscoveredConfig = (host, port) => {
   };
 };
 
-const probeServerOnHost = async (host, timeoutMs = 700) => {
+const probeServerOnHost = async (host, timeoutMs = 1000) => {
   if (!host) return null;
   // Ưu tiên kiểm tra trực tiếp port 5000 (Backend API), sau đó port 80 (Reverse Proxy Nginx)
   const ports = [5000, 80];
@@ -101,7 +100,7 @@ const probeServerOnHost = async (host, timeoutMs = 700) => {
 };
 
 /**
- * Tự động quét và tìm kiếm IP máy chủ trong mạng LAN
+ * Chỉ kiểm tra máy chủ đã cấu hình và máy chạy Expo Go
  */
 export const discoverServerHost = async (onProgress) => {
   debugLog('[DISCOVERY] Starting server auto-discovery...');
@@ -110,84 +109,36 @@ export const discoverServerHost = async (onProgress) => {
   const testedSet = new Set();
   const candidatesPriority = [];
 
-  // 1. Host từ Expo Bundler / Developer machine
+  // 1. Host từ biến môi trường cấu hình sẵn
+  const envHost = process.env.EXPO_PUBLIC_API_HOST?.trim();
+  if (envHost && !testedSet.has(envHost)) {
+    candidatesPriority.push(envHost);
+    testedSet.add(envHost);
+  }
+
+  const envAdminUrl = process.env.EXPO_PUBLIC_ADMIN_URL?.trim();
+  if (envAdminUrl) {
+    try {
+      const parsed = new URL(/^https?:\/\//i.test(envAdminUrl) ? envAdminUrl : `http://${envAdminUrl}`);
+      if (parsed.hostname && !testedSet.has(parsed.hostname)) {
+        candidatesPriority.push(parsed.hostname);
+        testedSet.add(parsed.hostname);
+      }
+    } catch (_e) {}
+  }
+
+  // 2. Host từ Expo Bundler / Developer machine
   const expoHost = getExpoHost();
   if (expoHost && !testedSet.has(expoHost)) {
     candidatesPriority.push(expoHost);
     testedSet.add(expoHost);
   }
 
-  // 2. Localhost & Emulator Gateways
-  const localCandidates = ['127.0.0.1', 'localhost', '10.0.2.2'];
-  for (const h of localCandidates) {
-    if (!testedSet.has(h)) {
-      candidatesPriority.push(h);
-      testedSet.add(h);
-    }
-  }
-
-  // 3. Kiểm tra các candidate ưu tiên trước (rất nhanh, < 300ms)
+  // Kiểm tra các candidate ưu tiên trước (timeout 1000ms mỗi host)
   for (const host of candidatesPriority) {
     if (onProgress) onProgress(`Kiểm tra ${host}...`);
-    const found = await probeServerOnHost(host);
+    const found = await probeServerOnHost(host, 1000);
     if (found) return found;
-  }
-
-  // 4. Lấy IP của thiết bị hiện tại để quét dải mạng Subnet
-  let deviceIp = null;
-  try {
-    deviceIp = await Network.getIpAddressAsync();
-  } catch (_e) { }
-
-  if (deviceIp && deviceIp.includes('.')) {
-    const parts = deviceIp.split('.');
-    if (parts.length === 4) {
-      const subnetPrefix = `${parts[0]}.${parts[1]}.${parts[2]}.`;
-      if (onProgress) onProgress(`Quét dải mạng ${subnetPrefix}x...`);
-
-      // Search the complete local /24. Servers often use a DHCP address that
-      // is not one of the usual development-machine suffixes.
-      const commonSuffixes = Array.from({ length: 254 }, (_, index) => index + 1);
-
-      const subnetCandidates = [];
-      for (const suffix of commonSuffixes) {
-        if (suffix >= 1 && suffix <= 254) {
-          const target = `${subnetPrefix}${suffix}`;
-          if (!testedSet.has(target)) {
-            subnetCandidates.push(target);
-            testedSet.add(target);
-          }
-        }
-      }
-
-      // Probe common backend and reverse-proxy ports in bounded batches.
-      const batchSize = 32;
-      for (let i = 0; i < subnetCandidates.length; i += batchSize) {
-        const batch = subnetCandidates.slice(i, i + batchSize);
-        if (onProgress) onProgress(`Đang quét ${batch[0]} -> ${batch[batch.length - 1]}...`);
-
-        let results = [];
-        try {
-          results = await Promise.all(
-            batch.map(async (ip) => {
-              try {
-                return await probeServerOnHost(ip, 500);
-              } catch (_err) {
-                return null;
-              }
-            })
-          );
-        } catch (_allErr) {
-          results = [];
-        }
-
-        const found = Array.isArray(results) ? results.find(Boolean) : null;
-        if (found) {
-          debugLog(`[DISCOVERY] Server found on subnet: ${found.host}`);
-          return found;
-        }
-      }
-    }
   }
 
   debugLog('[DISCOVERY] No server found on local network.');

@@ -1,103 +1,25 @@
-# Welcome to your Expo app 👋
+# Kiosk chấm công trên Expo Go
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Cài Expo Go tương thích với Expo SDK của dự án trên điện thoại Android và kết nối cùng Wi-Fi với máy chạy dịch vụ.
 
-## Get started
+Từ thư mục gốc dự án, chạy `npm run dev:services` nếu các dịch vụ chưa chạy. Mở cửa sổ terminal khác và chạy `npm run dev:kiosk`. Trong Expo Go, quét mã QR của kiosk ở cổng 8082, cấp quyền camera và ghép thiết bị với hệ thống quản trị.
 
-1. Install dependencies
+Nếu đã ở thư mục này, cài thư viện bằng `npm install --legacy-peer-deps` khi cần. Các lệnh `npm start`, `npm run android` và `npm run expo:go` đều khởi động Expo Go qua LAN trên cổng 8082.
 
-   ```bash
-   npm install --legacy-peer-deps
-   ```
+## Kết nối
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-## Run on Expo Go or as a native React Native app
-
-This project uses React Native with Expo modules and Expo Router. Use the same
-JavaScript application in either mode:
-
-### Expo Go
-
-```bash
-npm run expo:go
-```
-
-Open Expo Go on a device or emulator and scan the QR code. Expo Go only supports
-native modules included in its matching Expo SDK. If a library needs native
-code that Expo Go does not include, use the native development build below.
-The camera preview layering fix is an Android native config plugin, so Expo Go
-cannot receive that native change. Use Expo Go to check the JavaScript screens
-and navigation; verify the camera preview together with the full HUD in the
-Android development build or Android Studio.
-
-### Native Android development build
-
-```bash
-npm run native:android
-```
-
-This generates the ignored `android/` project when needed, builds and installs
-the app, then connects it to Metro on port `8082`. To use Android Studio,
-generate the native project with `npm run prebuild:android`, then open the
-`android/` directory in Android Studio and run the `app` configuration. The
-same JavaScript app also runs in the matching Expo Go SDK through `npm run
-expo:go`.
-
-After changing a native dependency or Expo config/plugin, rebuild the native
-app with `npm run native:android`. A JavaScript reload alone cannot update
-native code. Keep native module versions aligned with the Expo SDK before
-building; `npx expo install --check` can check the versions when network access
-is available.
-
-## API environment
-
-Copy `.env.example` to `.env` and set the HTTPS URLs exposed by the reverse proxy:
+Khi để trống cấu hình, ứng dụng lấy địa chỉ máy chạy Expo để gọi API quản trị ở cổng 5000 và dịch vụ chấm công ở cổng 5001. Nếu dùng máy chủ riêng, sao chép `.env.example` thành `.env` và thiết lập các URL công khai, sau đó khởi động lại Expo.
 
 ```text
 EXPO_PUBLIC_ADMIN_URL=https://<DOMAIN>
 EXPO_PUBLIC_ATTENDANCE_URL=https://<DOMAIN>/attendance/api
 ```
 
-Only put non-secret endpoint URLs in `EXPO_PUBLIC_*` variables. Expo bundles
-these values into the app, so do not store API keys, JWTs, device tokens,
-database URLs, or passwords in `.env`.
-AI feature extraction goes through the authenticated admin API. Do not expose
-the AI service or its key to mobile clients.
+Giữ khóa AI, thông tin đăng nhập và token thiết bị ở ngoài mọi biến `EXPO_PUBLIC_*`. Kiểm tra camera, giao diện trên ảnh xem trước, nhận dạng và gửi lại lượt chấm công trên điện thoại trước khi triển khai.
 
-In the output, you'll find options to open the app in a
+## Khi mạng không ổn định
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- Nếu không liên hệ được máy chủ trước khi xác thực và trích xuất đặc trưng, ứng dụng báo chưa ghi nhận công. Quét lại hoặc nhờ HR chấm bù.
+- Nếu đã có đặc trưng nhưng việc gửi bị gián đoạn, kiosk lưu cục bộ có mã hóa, giữ mã lượt quét và thời điểm chụp. Ứng dụng thử lại khi kết nối và mỗi 30 giây khi thiết bị được cấp quyền.
+- Màn hình chờ cảnh báo các lượt còn dưới 2 giờ trước khi hết hạn 24 giờ. Lỗi tạm thời giữ thứ tự hàng đợi. Lỗi nhận diện cần người xử lý được tách riêng để các lượt sau tiếp tục gửi.
+- Trong cài đặt, xem **Lượt quét cần đối soát**. Nhật ký giữ tối đa 500 mục gồm giờ quét, mã sự kiện, mã lỗi và thời điểm đối soát, không lưu ảnh hay đặc trưng khuôn mặt. Chỉ đánh dấu đã đối soát sau khi HR kiểm tra. Nút xác nhận không ghi thêm công.

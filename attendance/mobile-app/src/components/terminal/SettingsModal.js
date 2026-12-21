@@ -9,6 +9,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
+  Alert,
 } from 'react-native';
 import {
   Settings,
@@ -23,7 +24,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
-  Smartphone,
   Globe,
   ChevronDown,
   ChevronUp,
@@ -34,6 +34,7 @@ import * as Network from 'expo-network';
 import { Theme, Glows } from '../../theme/theme';
 import { deviceApi, getDefaultApiConfig, updateApiConfig } from '../../services/api';
 import { discoverServerHost, probeHost } from '../../services/discovery';
+import { offlineQueue } from '../../services/offlineQueue';
 import { reconnectSocketWithToken } from '../../services/socket';
 
 export default function SettingsModal({
@@ -89,6 +90,23 @@ export default function SettingsModal({
       .then((ip) => setDeviceIp(ip || '127.0.0.1'))
       .catch(() => setDeviceIp('127.0.0.1'));
   }, []);
+
+  const [issues, setIssues] = useState([]);
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    offlineQueue.getStatus().then(status => {
+      if (active) setIssues(status.issues);
+    }).catch(() => Alert.alert('Không đọc được các lượt cần đối soát'));
+    return () => { active = false; };
+  }, [visible]);
+
+  const acknowledge = item => Alert.alert('Xác nhận đã đối soát',
+    'Chỉ xác nhận sau khi đã kiểm tra và xử lý với nhân sự. Thao tác này không tạo bản công.', [
+      { text: 'Quay lại', style: 'cancel' },
+      { text: 'Đã đối soát', onPress: () => offlineQueue.markReviewed(item.key).then(setIssues)
+        .catch(() => Alert.alert('Chưa lưu được xác nhận')) },
+    ]);
 
   const [prevVisible, setPrevVisible] = useState(visible);
   if (visible !== prevVisible) {
@@ -182,38 +200,11 @@ export default function SettingsModal({
     }
   };
 
-  // Phím tắt cấu hình môi trường máy ảo Android
-  const handleUseAndroidEmulator = () => {
-    const updated = {
-      ...config,
-      adminUrl: 'http://10.0.2.2:5000',
-      aiServiceUrl: 'http://10.0.2.2:8000',
-      attendanceUrl: 'http://10.0.2.2:5001/api',
-    };
+  const handleUseExpoHost = () => {
+    const updated = { ...config, ...getDefaultApiConfig() };
     setConfig(updated);
     updateApiConfig(updated);
-    setScanResult({
-      success: true,
-      message: 'Đã chuyển sang cấu hình máy ảo Android (10.0.2.2:5000)',
-      host: '10.0.2.2',
-    });
-  };
-
-  // Phím tắt cấu hình Localhost PC
-  const handleUseLocalhost = () => {
-    const updated = {
-      ...config,
-      adminUrl: 'http://localhost:5000',
-      aiServiceUrl: 'http://localhost:8000',
-      attendanceUrl: 'http://localhost:5001/api',
-    };
-    setConfig(updated);
-    updateApiConfig(updated);
-    setScanResult({
-      success: true,
-      message: 'Đã chuyển sang cấu hình localhost máy tính (127.0.0.1:5000)',
-      host: 'localhost',
-    });
+    setScanResult({ success: true, message: 'Đã khôi phục cấu hình Expo Go', host: updated.adminUrl });
   };
 
   // Yêu cầu truy cập & Claim Token thiết bị Kiosk
@@ -274,9 +265,9 @@ Các bước tiếp theo:
           <View style={styles.header}>
             <View style={styles.headerTitle}>
               <View style={styles.headerIconBadge}>
-                <Settings color="#38BDF8" size={20} />
+                <Settings color="#96C4FF" size={20} />
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.headerText}>CẤU HÌNH & KẾT NỐI KIOSK</Text>
                 <Text style={styles.headerSubtext}>Thiết lập máy chủ và định danh thiết bị</Text>
               </View>
@@ -322,11 +313,25 @@ Các bước tiếp theo:
           </View>
 
           <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            {issues.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>LƯỢT QUÉT CẦN ĐỐI SOÁT ({issues.length})</Text>
+                <Text style={styles.sectionDescription}>Đối chiếu giờ quét với nhân sự để chấm bù khi cần.</Text>
+                {issues.map(item => (
+                  <TouchableOpacity accessibilityRole="button" key={item.key} onPress={() => acknowledge(item)}>
+                    <Text style={styles.sectionDescription}>
+                      {new Date(item.capturedAt).toLocaleString('vi-VN')} • {item.code} • {item.key.slice(-8)}
+                    </Text>
+                    <Text style={[styles.sectionTitle, { color: '#96C4FF', marginBottom: 12 }]}>Xác nhận đã đối soát</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
             {/* ── MỤC 1: DÒ TÌM MÁY CHỦ TỰ ĐỘNG (TOÀN BỘ MẠNG LAN / WI-FI) ── */}
             <View style={[styles.section, styles.primaryDiscoveryCard]}>
               <View style={styles.sectionHeader}>
-                <Wifi color="#38BDF8" size={18} />
-                <Text style={[styles.sectionTitle, { color: '#38BDF8' }]}>
+                <Wifi color="#96C4FF" size={18} />
+                <Text style={[styles.sectionTitle, { color: '#96C4FF' }]}>
                   DÒ TÌM MÁY CHỦ TỰ ĐỘNG (TOÀN BỘ MẠNG LAN)
                 </Text>
               </View>
@@ -343,9 +348,9 @@ Các bước tiếp theo:
                 activeOpacity={0.85}
               >
                 {isScanning ? (
-                  <ActivityIndicator color="#0A0A0F" size="small" />
+                  <ActivityIndicator color="#091A30" size="small" />
                 ) : (
-                  <Sparkles color="#0A0A0F" size={20} />
+                  <Sparkles color="#091A30" size={20} />
                 )}
                 <Text style={styles.bigScanButtonText}>
                   {isScanning ? 'ĐANG DÒ TÌM MÁY CHỦ TRONG MẠNG...' : 'DÒ TÌM & KẾT NỐI TỰ ĐỘNG (LAN / WI-FI)'}
@@ -355,7 +360,7 @@ Các bước tiếp theo:
               {/* Tiến trình quét */}
               {isScanning && scanProgress ? (
                 <View style={styles.progressContainer}>
-                  <ActivityIndicator color="#38BDF8" size="small" />
+                  <ActivityIndicator color="#96C4FF" size="small" />
                   <Text style={styles.progressLabel}>{scanProgress}</Text>
                 </View>
               ) : null}
@@ -387,24 +392,11 @@ Các bước tiếp theo:
               {/* Nhóm phím tắt kiểm thử / Nhà phát triển (chỉ hiển thị khi debug/development) */}
               {!isProduction && (
                 <View style={styles.debugPresetWrapper}>
-                  <Text style={styles.debugPresetTitle}>PHÍM TẮT THỬ NGHIỆM / DEBUG:</Text>
+                  <Text style={styles.debugPresetTitle}>KẾT NỐI EXPO GO</Text>
                   <View style={styles.presetRow}>
-                    <TouchableOpacity
-                      style={styles.presetButton}
-                      onPress={handleUseAndroidEmulator}
-                      disabled={isScanning}
-                    >
-                      <Smartphone color={Theme.colors.onSurfaceVariant} size={14} />
-                      <Text style={styles.presetButtonText}>Máy ảo Android (10.0.2.2)</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.presetButton}
-                      onPress={handleUseLocalhost}
-                      disabled={isScanning}
-                    >
+                    <TouchableOpacity style={styles.presetButton} onPress={handleUseExpoHost} disabled={isScanning}>
                       <Globe color={Theme.colors.onSurfaceVariant} size={14} />
-                      <Text style={styles.presetButtonText}>Localhost PC (127.0.0.1)</Text>
+                      <Text style={styles.presetButtonText}>Dùng cấu hình Expo Go</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -414,7 +406,7 @@ Các bước tiếp theo:
             {/* ── MỤC 2: THIẾT LẬP KẾT NỐI SERVER & PING ── */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <Server color="#38BDF8" size={18} />
+                <Server color="#96C4FF" size={18} />
                 <Text style={styles.sectionTitle}>ĐỊA CHỈ MÁY CHỦ (ADMIN SERVER)</Text>
               </View>
 
@@ -436,9 +428,9 @@ Các bước tiếp theo:
                     disabled={isTestingPing}
                   >
                     {isTestingPing ? (
-                      <ActivityIndicator color="#0A0A0F" size="small" />
+                      <ActivityIndicator color="#091A30" size="small" />
                     ) : (
-                      <RefreshCw color="#0A0A0F" size={14} />
+                      <RefreshCw color="#091A30" size={14} />
                     )}
                     <Text style={styles.pingButtonText}>KIỂM TRA</Text>
                   </TouchableOpacity>
@@ -480,7 +472,7 @@ Các bước tiếp theo:
               </View>
 
               <View style={styles.inputRow}>
-                <View style={[styles.inputGroup, { flex: 1 }]}>
+                <View style={[styles.inputGroup, styles.column]}>
                   <Text style={styles.inputLabel}>MÃ KIOSK (TERMINAL ID)</Text>
                   <TextInput
                     style={styles.input}
@@ -491,7 +483,7 @@ Các bước tiếp theo:
                   />
                 </View>
 
-                <View style={[styles.inputGroup, { flex: 1 }]}>
+                <View style={[styles.inputGroup, styles.column]}>
                   <Text style={styles.inputLabel}>VỊ TRÍ LẮP ĐẶT</Text>
                   <TextInput
                     style={styles.input}
@@ -519,11 +511,11 @@ Các bước tiếp theo:
                 activeOpacity={0.85}
               >
                 {isRequesting ? (
-                  <ActivityIndicator color="#0A0A0F" size="small" />
+                  <ActivityIndicator color="#091A30" size="small" />
                 ) : hasToken ? (
-                  <Check color="#0A0A0F" size={18} strokeWidth={3} />
+                  <Check color="#091A30" size={18} strokeWidth={3} />
                 ) : (
-                  <ShieldCheck color="#0A0A0F" size={18} />
+                  <ShieldCheck color="#091A30" size={18} />
                 )}
                 <Text style={styles.authActionButtonText}>
                   {isRequesting
@@ -538,7 +530,7 @@ Các bước tiếp theo:
             {/* ── MỤC 4: CẤU HÌNH CAMERA ĐIỂM DANH ── */}
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <Camera color="#38BDF8" size={18} />
+                <Camera color="#96C4FF" size={18} />
                 <Text style={styles.sectionTitle}>CAMERA ĐIỂM DANH</Text>
               </View>
 
@@ -590,7 +582,7 @@ Các bước tiếp theo:
                 <Text style={styles.sectionTitle}>CHẾ ĐỘ STREAM GIÁM SÁT TỪ XA</Text>
               </View>
               <Text style={styles.sectionDescription}>
-                Kiểm soát truyền luồng hình ảnh về Admin Portal. Mặc định "Tự động" giúp màn hình Kiosk mượt mà, hoàn toàn không bị chớp nháy.
+                Kiểm soát truyền luồng hình ảnh về Admin Portal. Mặc định “Tự động” giúp màn hình Kiosk mượt mà, hoàn toàn không bị chớp nháy.
               </Text>
               <View style={styles.cameraSwitchContainer}>
                 <TouchableOpacity
@@ -647,7 +639,7 @@ Các bước tiếp theo:
                 onPress={() => onStartRegistration(config)}
                 activeOpacity={0.85}
               >
-                <Fingerprint color="#0A0A0F" size={20} />
+                <Fingerprint color="#091A30" size={20} />
                 <Text style={styles.enrollButtonText}>BẮT ĐẦU ĐĂNG KÝ NHÂN VIÊN MỚI</Text>
               </TouchableOpacity>
             </View>
@@ -718,7 +710,7 @@ Các bước tiếp theo:
               onPress={handleSave}
               activeOpacity={0.85}
             >
-              <Save color="#0A0A0F" size={20} />
+              <Save color="#FFFFFF" size={20} />
               <Text style={styles.saveBtnText}>LƯU CẤU HÌNH & ÁP DỤNG</Text>
             </TouchableOpacity>
           </View>
@@ -731,19 +723,19 @@ Các bước tiếp theo:
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
+    backgroundColor: 'rgba(2, 11, 29, 0.76)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 16,
+    padding: 10,
   },
   modalContent: {
     width: '100%',
     maxWidth: 620,
-    maxHeight: '92%',
-    backgroundColor: '#0A0A12',
+    maxHeight: '94%',
+    backgroundColor: '#0D203B',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    borderRadius: 8,
+    borderColor: '#3B587D',
+    borderRadius: 18,
     overflow: 'hidden',
     ...Glows.cyan,
   },
@@ -751,47 +743,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.08)',
-    backgroundColor: '#0F101A',
+    backgroundColor: '#102B50',
+    gap: 8,
   },
   headerTitle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 9,
+    flex: 1,
   },
   headerIconBadge: {
     width: 36,
     height: 36,
-    borderRadius: 8,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    borderRadius: 11,
+    backgroundColor: 'rgba(128, 183, 255, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: 'rgba(128, 183, 255, 0.3)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   headerText: {
-    color: '#38BDF8',
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: 1.2,
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0,
   },
   headerSubtext: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: '#BED0E6',
+    fontSize: 12,
     marginTop: 2,
+    lineHeight: 16,
   },
   closeBtn: {
-    padding: 8,
-    borderRadius: 6,
+    padding: 9,
+    borderRadius: 11,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   deviceStatusBar: {
     flexDirection: 'row',
-    backgroundColor: '#131422',
-    paddingHorizontal: 20,
+    backgroundColor: '#162F50',
+    paddingHorizontal: 12,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.06)',
@@ -806,15 +801,14 @@ const styles = StyleSheet.create({
     width: 1,
     height: 24,
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    marginHorizontal: 8,
+    marginHorizontal: 6,
   },
   statusLabel: {
-    fontSize: 9,
-    fontFamily: 'monospace',
-    color: '#64748B',
-    fontWeight: '700',
-    marginBottom: 2,
-    letterSpacing: 0.5,
+    fontSize: 10,
+    color: '#AFC3DE',
+    fontWeight: '600',
+    marginBottom: 5,
+    letterSpacing: 0.1,
   },
   statusValue: {
     fontSize: 12,
@@ -824,7 +818,7 @@ const styles = StyleSheet.create({
   tokenStatusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   tokenStatusDot: {
     width: 8,
@@ -833,69 +827,76 @@ const styles = StyleSheet.create({
   },
   tokenStatusText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
+    flexShrink: 1,
   },
   scrollContent: {
-    padding: 20,
-    gap: 22,
+    padding: 14,
+    gap: 20,
   },
   section: {
     gap: 12,
   },
   primaryDiscoveryCard: {
-    backgroundColor: 'rgba(56, 189, 248, 0.06)',
+    backgroundColor: 'rgba(128, 183, 255, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    borderRadius: 8,
-    padding: 16,
-    gap: 14,
+    borderColor: 'rgba(128, 183, 255, 0.35)',
+    borderRadius: 14,
+    padding: 12,
+    gap: 12,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingLeft: 4,
+    gap: 8,
+    paddingLeft: 0,
   },
   sectionTitle: {
     color: '#F1F5F9',
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0.15,
+    flexShrink: 1,
+    lineHeight: 20,
   },
   sectionDescription: {
-    color: '#94A3B8',
-    fontSize: 12,
-    lineHeight: 18,
+    color: '#BED0E6',
+    fontSize: 13,
+    lineHeight: 19,
   },
   bigScanButton: {
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#96C4FF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 6,
-    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    gap: 8,
     ...Glows.cyan,
+    minHeight: 46,
   },
   bigScanButtonText: {
-    color: '#0A0A0F',
-    fontWeight: '900',
+    color: '#091A30',
+    fontWeight: '700',
     fontSize: 13,
-    letterSpacing: 0.8,
+    letterSpacing: 0.1,
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   progressContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#101426',
+    backgroundColor: '#162F50',
     padding: 10,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: 'rgba(128, 183, 255, 0.3)',
   },
   progressLabel: {
-    color: '#38BDF8',
+    color: '#96C4FF',
     fontSize: 12,
     fontFamily: 'monospace',
     flex: 1,
@@ -929,11 +930,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   debugPresetTitle: {
-    fontSize: 10,
-    fontFamily: 'monospace',
-    color: '#64748B',
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    fontSize: 12,
+    color: '#AFC3DE',
+    fontWeight: '600',
+    letterSpacing: 0.1,
   },
   presetRow: {
     flexDirection: 'row',
@@ -945,16 +945,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#151726',
+    backgroundColor: '#162F50',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
     paddingVertical: 8,
-    borderRadius: 4,
+    borderRadius: 10,
+    minHeight: 42,
   },
   presetButtonText: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: '#E0EDFF',
+    fontSize: 13,
     fontWeight: '600',
+  },
+  column: {
+    flexGrow: 1,
+    flexBasis: 170,
   },
   inputGroup: {
     gap: 6,
@@ -962,40 +967,41 @@ const styles = StyleSheet.create({
   inputRow: {
     flexDirection: 'row',
     gap: 10,
+    flexWrap: 'wrap',
+    alignItems: 'flex-end',
   },
   inputLabel: {
-    color: '#94A3B8',
-    fontSize: 10,
-    fontFamily: 'monospace',
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    color: '#BED0E6',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.1,
   },
   input: {
-    backgroundColor: '#131422',
+    backgroundColor: '#162F50',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 4,
+    borderColor: '#426081',
+    borderRadius: 10,
     color: '#FFF',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 13,
-    fontFamily: 'monospace',
+    fontSize: 15,
+    minHeight: 46,
   },
   inputWithActionRow: {
     flexDirection: 'row',
     gap: 8,
   },
   pingButton: {
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#96C4FF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
-    borderRadius: 4,
+    paddingHorizontal: 10,
+    borderRadius: 10,
     gap: 6,
   },
   pingButtonText: {
-    color: '#0A0A0F',
+    color: '#091A30',
     fontWeight: '800',
     fontSize: 11,
     letterSpacing: 0.5,
@@ -1005,23 +1011,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 6,
-    gap: 10,
+    paddingVertical: 12,
+    borderRadius: 11,
+    gap: 8,
+    paddingHorizontal: 12,
+    minHeight: 46,
   },
   authActionButtonSuccess: {
     backgroundColor: '#10B981',
   },
   authActionButtonText: {
-    color: '#0A0A0F',
-    fontWeight: '900',
+    color: '#091A30',
+    fontWeight: '700',
     fontSize: 13,
-    letterSpacing: 0.8,
+    letterSpacing: 0.1,
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   cameraSwitchRow: {
     flexDirection: 'row',
-    backgroundColor: '#131422',
-    borderRadius: 6,
+    backgroundColor: '#162F50',
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
     overflow: 'hidden',
@@ -1033,18 +1044,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cameraSwitchActive: {
-    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+    backgroundColor: 'rgba(128, 183, 255, 0.18)',
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: '#96C4FF',
   },
   cameraSwitchText: {
-    color: '#64748B',
-    fontSize: 11,
+    color: '#AFC3DE',
+    fontSize: 12,
     fontWeight: '700',
+    textAlign: 'center',
   },
   cameraSwitchTextActive: {
-    color: '#38BDF8',
-    fontWeight: '900',
+    color: '#96C4FF',
+    fontWeight: '700',
   },
   enrollButton: {
     backgroundColor: '#10B981',
@@ -1052,14 +1064,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 12,
-    borderRadius: 6,
-    gap: 10,
+    borderRadius: 11,
+    gap: 8,
+    paddingHorizontal: 12,
+    minHeight: 46,
   },
   enrollButtonText: {
-    color: '#0A0A0F',
-    fontWeight: '900',
-    fontSize: 12,
-    letterSpacing: 0.8,
+    color: '#091A30',
+    fontWeight: '700',
+    fontSize: 13,
+    letterSpacing: 0.1,
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 18,
   },
   advancedToggleHeader: {
     flexDirection: 'row',
@@ -1067,8 +1084,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     paddingHorizontal: 12,
-    backgroundColor: '#131422',
-    borderRadius: 6,
+    backgroundColor: '#162F50',
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
@@ -1076,15 +1093,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
   },
   advancedToggleTitle: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: '#BED0E6',
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.5,
+    letterSpacing: 0.1,
+    flexShrink: 1,
   },
   advancedContent: {
-    backgroundColor: '#10111D',
+    backgroundColor: '#0B1D37',
     padding: 14,
     borderRadius: 6,
     borderWidth: 1,
@@ -1093,25 +1112,30 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   footer: {
-    padding: 16,
+    padding: 12,
     borderTopWidth: 1,
     borderTopColor: 'rgba(255, 255, 255, 0.08)',
-    backgroundColor: '#0F101A',
+    backgroundColor: '#102B50',
   },
   saveBtn: {
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#215FE0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 6,
-    gap: 10,
+    paddingVertical: 12,
+    borderRadius: 11,
+    gap: 8,
     ...Glows.cyan,
+    paddingHorizontal: 12,
+    minHeight: 46,
   },
   saveBtnText: {
-    color: '#0A0A0F',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '700',
     fontSize: 14,
-    letterSpacing: 1.5,
+    letterSpacing: 0.1,
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 18,
   },
 });

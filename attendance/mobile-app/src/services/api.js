@@ -127,11 +127,6 @@ const getExpoHost = () => {
   return hostUri ? hostUri.split(':')[0] : null;
 };
 
-const readPublicEnv = (key) => {
-  const value = typeof process !== 'undefined' ? process.env?.[key] : '';
-  return typeof value === 'string' ? value.trim() : '';
-};
-
 const buildLocalUrl = (host, port, suffix = '') => `http://${host}:${port}${suffix}`;
 
 const isUsableIpAddress = (value) => {
@@ -153,7 +148,7 @@ const resolveDeviceIpAddress = async (preferredIp) => {
     const networkIp = await Network.getIpAddressAsync();
     if (isUsableIpAddress(networkIp) && networkIp !== '127.0.0.1') return networkIp;
   } catch (_error) {
-    // Network info unavailable on some platforms/emulators, fallback to localhost
+    // Network info unavailable on some platforms, fallback to localhost
   }
 
   return '127.0.0.1';
@@ -222,9 +217,9 @@ const hmacSha256Hex = async (secret, message) => {
 };
 
 export const getConfiguredApiEnv = () => ({
-  adminUrl: readPublicEnv('EXPO_PUBLIC_ADMIN_URL'),
-  aiServiceUrl: readPublicEnv('EXPO_PUBLIC_AI_SERVICE_URL'),
-  attendanceUrl: readPublicEnv('EXPO_PUBLIC_ATTENDANCE_URL'),
+  adminUrl: (process.env.EXPO_PUBLIC_ADMIN_URL?.trim() || ''),
+  aiServiceUrl: (process.env.EXPO_PUBLIC_AI_SERVICE_URL?.trim() || ''),
+  attendanceUrl: (process.env.EXPO_PUBLIC_ATTENDANCE_URL?.trim() || ''),
 });
 
 export const hasConfiguredApiEnv = () => {
@@ -233,7 +228,7 @@ export const hasConfiguredApiEnv = () => {
 };
 
 export const getDefaultApiConfig = () => {
-  const host = readPublicEnv('EXPO_PUBLIC_API_HOST') || getExpoHost() || 'localhost';
+  const host = (process.env.EXPO_PUBLIC_API_HOST?.trim() || '') || getExpoHost() || 'localhost';
   const envConfig = getConfiguredApiEnv();
   return {
     adminUrl: envConfig.adminUrl || buildLocalUrl(host, 5000),

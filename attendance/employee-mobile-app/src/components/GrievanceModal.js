@@ -103,7 +103,7 @@ export default function GrievanceModal({ visible, onClose, onSave }) {
                   value={title}
                   onChangeText={setTitle}
                   placeholder="Ví dụ: Thắc mắc về khoản phụ cấp ca đêm..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
               </View>
 
@@ -149,7 +149,7 @@ export default function GrievanceModal({ visible, onClose, onSave }) {
                   onChangeText={setContent}
                   multiline
                   placeholder="Mô tả cụ thể sự việc, ngày xảy ra, người liên quan hoặc mong muốn giải quyết..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
               </View>
             </ScrollView>
@@ -189,8 +189,8 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     backgroundColor: colors.card,
-    borderRadius: 22,
-    padding: 20,
+    borderRadius: 18,
+    padding: 16,
     width: '100%',
   },
   modalCardCenter: {
@@ -206,14 +206,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 14,
+    gap: 8,
   },
   title: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
     color: colors.text,
+    flexShrink: 1,
   },
   closeBtn: {
     padding: 6,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 12,
   },
   closeText: {
     fontSize: 16,
@@ -226,20 +234,21 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   label: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 5,
+    color: colors.text,
+    marginBottom: 7,
   },
   input: {
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
+    borderColor: '#C6D3E4',
+    borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 15,
     color: colors.text,
     backgroundColor: colors.surface,
+    minHeight: 46,
   },
   chipRow: {
     flexDirection: 'row',
@@ -296,8 +305,8 @@ const styles = StyleSheet.create({
   },
   secondaryBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 46,
+    borderRadius: 10,
     backgroundColor: colors.purpleSoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -305,11 +314,12 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     color: colors.primary,
     fontWeight: '700',
+    textAlign: 'center',
   },
   primaryBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 46,
+    borderRadius: 10,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -317,5 +327,6 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
+    textAlign: 'center',
   },
 });

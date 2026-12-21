@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { AlertCircle, CheckCircle2, Fingerprint, User, Sparkles, X, ChevronRight } from 'lucide-react-native';
+import { AlertCircle, CheckCircle2, Fingerprint, User, Sparkles, X } from 'lucide-react-native';
 import { attendanceApi } from '../../services/api';
 
 const STEPS = [
@@ -143,7 +143,7 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
       {/* Employee Pill Header */}
       <View style={styles.employeeHeader}>
         <View style={styles.employeeAvatarBadge}>
-          <User color="#38BDF8" size={16} />
+          <User color="#96C4FF" size={16} />
         </View>
         <View style={styles.employeeInfoCol}>
           <Text style={styles.registeringSub}>ĐĂNG KÝ KHUÔN MẶT</Text>
@@ -176,7 +176,7 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
 
           {isSaving && (
             <View style={[styles.savingOverlay, { borderRadius: frameWidth / 2 }]}>
-              <ActivityIndicator color="#38BDF8" size="small" />
+              <ActivityIndicator color="#96C4FF" size="small" />
               <Text style={styles.savingText}>Đang mã hóa & lưu trữ...</Text>
             </View>
           )}
@@ -186,7 +186,7 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
       {/* Guide Instructions & Progress Bar Card */}
       <View style={[styles.instructionCard, { width: Math.min(width * 0.88, 380) }]}>
         <View style={styles.guideStepRow}>
-          <Sparkles color="#38BDF8" size={15} />
+          <Sparkles color="#96C4FF" size={15} />
           <Text style={styles.guideTitle}>{STEPS[currentStep].label}</Text>
         </View>
         <Text style={styles.guideDetail}>{STEPS[currentStep].detail}</Text>
@@ -209,7 +209,7 @@ export default function RegistrationState({ employee, terminalId, captureEmbeddi
         </View>
 
         <TouchableOpacity style={styles.cancelBtn} onPress={onCancel} activeOpacity={0.7}>
-          <X color="#94A3B8" size={14} />
+          <X color="#BED0E6" size={14} />
           <Text style={styles.cancelBtnText}>HỦY BỎ</Text>
         </TouchableOpacity>
       </View>
@@ -231,12 +231,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: 'rgba(128, 183, 255, 0.3)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
@@ -247,7 +247,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+    backgroundColor: 'rgba(128, 183, 255, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   registeringSub: {
-    color: '#38BDF8',
+    color: '#96C4FF',
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.8,
@@ -266,7 +266,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   employeeIdText: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 12,
     fontWeight: '500',
   },
@@ -298,27 +298,27 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16, 185, 129, 0.4)',
   },
   stepBadgeText: {
-    color: '#34D399',
-    fontSize: 10,
+    color: '#86EFCA',
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   savingOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     zIndex: 25,
   },
   savingText: {
-    color: '#38BDF8',
+    color: '#96C4FF',
     fontSize: 12,
     fontWeight: '700',
   },
   instructionCard: {
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
-    borderRadius: 20,
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
+    borderRadius: 18,
     padding: 16,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
@@ -326,9 +326,9 @@ const styles = StyleSheet.create({
     gap: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.18,
     shadowRadius: 12,
-    elevation: 8,
+    elevation: 5,
   },
   guideStepRow: {
     flexDirection: 'row',
@@ -339,10 +339,11 @@ const styles = StyleSheet.create({
     color: '#F8FAFC',
     fontSize: 16,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.2,
+    textAlign: 'center',
   },
   guideDetail: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 12,
     textAlign: 'center',
   },
@@ -366,8 +367,8 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   percentageText: {
-    color: '#10B981',
-    fontSize: 11,
+    color: '#86EFCA',
+    fontSize: 12,
     fontWeight: '700',
     minWidth: 32,
     textAlign: 'right',
@@ -381,17 +382,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    minHeight: 38,
   },
   cancelBtnText: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 12,
     fontWeight: '600',
   },
   cardBox: {
     width: '88%',
     maxWidth: 380,
-    backgroundColor: 'rgba(15, 23, 42, 0.95)',
-    borderRadius: 24,
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
+    borderRadius: 18,
     padding: 24,
     alignItems: 'center',
     gap: 14,
@@ -399,9 +401,9 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.1)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 5,
   },
   statusIconBadge: {
     width: 80,
@@ -425,13 +427,15 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   finishBtn: {
-    backgroundColor: '#0284C7',
+    backgroundColor: '#215FE0',
     paddingVertical: 12,
     paddingHorizontal: 32,
-    borderRadius: 14,
+    borderRadius: 12,
     marginTop: 8,
     width: '100%',
     alignItems: 'center',
+    shadowColor: '#102340',
+    shadowOpacity: 0.16,
   },
   finishBtnText: {
     color: '#FFFFFF',

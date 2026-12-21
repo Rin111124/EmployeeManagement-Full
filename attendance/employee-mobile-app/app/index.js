@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
   Modal,
   RefreshControl,
   ScrollView,
@@ -40,7 +39,6 @@ import {
   QrCode,
   RefreshCcw,
   Send,
-  Settings,
   Sparkles,
   UserCheck,
   UserRound,
@@ -52,10 +50,11 @@ import {
   createAdminClient,
   getDefaultAdminUrl,
   loadStoredSession,
-  normalizeAdminUrl,
   saveAdminUrl,
 } from '../src/services/adminApi';
 import { initChatSocket } from '../src/services/chatSocket';
+import { attendanceSummary, loadPayslips } from '../src/utils/employeeRecords.mjs';
+import { displayDisputeTime, vietnamDay, vietnamClock } from '../src/utils/disputeTimes.mjs';
 import AttendanceDisputeModal from '../src/components/AttendanceDisputeModal';
 import AiAssistantModal from '../src/components/AiAssistantModal';
 import EditLeaveModal from '../src/components/EditLeaveModal';
@@ -64,22 +63,8 @@ import GrievanceModal from '../src/components/GrievanceModal';
 import GrievanceDetailModal from '../src/components/GrievanceDetailModal';
 import ChatRoomModal from '../src/components/ChatRoomModal';
 import NewChatModal from '../src/components/NewChatModal';
-
-const colors = {
-  bg: '#F7F3FF',
-  card: '#FFFFFF',
-  text: '#172033',
-  muted: '#697386',
-  border: '#E8E1F6',
-  primary: '#5140D6',
-  primaryDark: '#3926B8',
-  green: '#059669',
-  amber: '#D97706',
-  rose: '#E11D48',
-  slate: '#475569',
-  purpleSoft: '#EEE9FF',
-  surface: '#FCFAFF',
-};
+import { colors } from '../src/theme';
+import EmployeeLogin from '../src/components/EmployeeLogin';
 
 function getEmployeeId(user) {
   return user?.employee_id?._id || user?.employee_id || '';
@@ -115,9 +100,9 @@ function getMonthTitle(value) {
 
 function formatDayOfWeek(value) {
   if (!value) return '';
-  const d = new Date(value);
+  const d = new Date(vietnamDay(value));
   const days = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
-  return days[d.getDay()] || '';
+  return days[d.getUTCDay()] || '';
 }
 
 function isCurrentOrFutureMonth(value) {
@@ -154,6 +139,8 @@ function requestDate(item) {
   return item.work_date || item.start_date || item.createdAt || item.updatedAt;
 }
 
+const disputeStatus = { Pending: 'Chờ duyệt', Approved: 'Đã duyệt', Rejected: 'Từ chối', Cancelled: 'Đã hủy' };
+
 function statusTone(status) {
   if (status === 'Approved' || status === 'Finalized' || status === 'Signed' || status === 'Resolved') return 'green';
   if (status === 'Rejected' || status === 'Cancelled' || status === 'Terminated' || status === 'Closed') return 'rose';
@@ -188,7 +175,6 @@ export default function EmployeeApp() {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardWarning, setDashboardWarning] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [detailModal, setDetailModal] = useState({ visible: false, title: '', rows: [] });
   const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
   const [disputeModal, setDisputeModal] = useState({ visible: false, initialAttendance: null });
@@ -200,12 +186,12 @@ export default function EmployeeApp() {
   const [newChatModal, setNewChatModal] = useState(false);
   const [leaveSubTab, setLeaveSubTab] = useState('requests'); // 'requests' | 'grievances'
 
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date());
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date(vietnamDay(new Date()) + 'T12:00:00'));
   const [activeTab, setActiveTab] = useState('home'); // 'home' | 'attendance' | 'leave' | 'messages' | 'profile' | 'salary'
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
-  const [urlDraft, setUrlDraft] = useState(getDefaultAdminUrl());
 
-  const [data, setData] = useState({
+  const [dashboard, setData] = useState(null);
+  const initialData = {
     employee: null,
     attendance: [],
     payroll: [],
@@ -217,13 +203,14 @@ export default function EmployeeApp() {
     disputes: [],
     grievances: [],
     conversations: [],
-  });
+  };
 
   const [leaveForm, setLeaveForm] = useState({
     type: 'Annual',
     start_date: toDateInput(),
     end_date: toDateInput(),
     total_days: '1',
+    leave_period: 'morning',
     reason: '',
   });
   const [otForm, setOtForm] = useState({
@@ -240,22 +227,31 @@ export default function EmployeeApp() {
   const api = useMemo(() => createAdminClient(() => sessionRef.current, setSession), []);
   const employeeId = getEmployeeId(session.user);
 
+  const data = dashboard?.owner === employeeId ? dashboard : initialData;
+  useEffect(() => {
+    if (activeTab === 'home') {
+      const today = new Date(vietnamDay(new Date()) + 'T12:00:00');
+      setSelectedMonth(prev => getMonthTitle(prev) === getMonthTitle(today) ? prev : today);
+    }
+  }, [activeTab]);
+  const latestRequest = useRef(0);
   const loadDashboard = async () => {
     if (!employeeId) return;
 
+    const requestId = ++latestRequest.current;
     const { from, to } = getMonthRange(selectedMonth);
     const common = { employee_id: employeeId, limit: '100' };
 
     const results = await Promise.all([
       loadSection('Thong tin nhan vien', () => api.getEmployee(employeeId), null),
       loadSection('Cham cong', () => api.getAttendance({ ...common, from, to }), []),
-      loadSection('Bang luong', () => api.getPayroll({ employee_id: employeeId, limit: '12' }), []),
+      loadSection('Phiếu lương', () => loadPayslips(api, employeeId), []),
       loadSection('Hop dong', () => api.getContracts({ employee_id: employeeId, limit: '20' }), []),
       loadSection('Tai san', () => api.getAssets({ employee_id: employeeId, limit: '20' }), []),
       loadSection('Ca lam', () => api.getShiftAssignments({ ...common, from, to }), []),
       loadSection('Nghi phep', () => api.getLeaveRequests({ employee_id: employeeId, limit: '20' }), []),
       loadSection('Tang ca', () => api.getOvertimeRequests({ employee_id: employeeId, limit: '20' }), []),
-      loadSection('Giai trinh cong', () => api.getAttendanceDisputes({ employee_id: employeeId }), []),
+      loadSection('Giải trình công', () => api.getAttendanceDisputes({ ...common, from, to }), []),
       loadSection('Khieu nai HR', () => api.getGrievances({ employee_id: employeeId }), []),
       loadSection('Tin nhan', () => api.getConversations(), []),
     ]);
@@ -274,15 +270,18 @@ export default function EmployeeApp() {
       conversations,
     ] = results;
 
+    if (latestRequest.current !== requestId || getEmployeeId(sessionRef.current.user) !== employeeId) return;
     const failed = results.filter((result) => result.error);
     if (employee.error) {
       throw employee.error;
     }
 
     setData({
+      owner: employeeId,
       employee: employee.value?.data || employee.value,
       attendance: sortByDateDesc(extractItems(attendance.value), 'work_date'),
-      payroll: extractItems(payroll.value),
+      payroll: payroll.value,
+      payrollError: Boolean(payroll.error),
       contracts: extractItems(contracts.value),
       assets: extractItems(assets.value),
       assignments: sortByDateDesc(extractItems(assignments.value), 'work_date'),
@@ -308,7 +307,6 @@ export default function EmployeeApp() {
       try {
         const stored = await loadStoredSession();
         setSession(stored);
-        setUrlDraft(stored.adminUrl);
       } finally {
         setBooting(false);
       }
@@ -318,6 +316,14 @@ export default function EmployeeApp() {
   }, []);
 
   useEffect(() => {
+    if (!session.accessToken) {
+      latestRequest.current++;
+      setData(null);
+      setDetailModal({ visible: false, title: '', rows: [] });
+      setDisputeModal({ visible: false, initialAttendance: null });
+      setDashboardWarning('');
+      setActiveTab('home');
+    }
     if (!booting && employeeId && session.accessToken) {
       setLoading(true);
       loadDashboard()
@@ -339,7 +345,7 @@ export default function EmployeeApp() {
         const handleConvUpdated = () => {
           api.getConversations().then((res) => {
             const list = extractItems(res);
-            setData((prev) => ({ ...prev, conversations: list }));
+            setData(prev => prev?.owner === employeeId ? { ...prev, conversations: list } : prev);
           }).catch(() => {});
         };
 
@@ -353,7 +359,7 @@ export default function EmployeeApp() {
 
   const handleLogin = async () => {
     if (!loginForm.username || !loginForm.password) {
-      Alert.alert('Thiếu thông tin', 'Nhập username và password.');
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên đăng nhập và mật khẩu.');
       return;
     }
 
@@ -399,8 +405,13 @@ export default function EmployeeApp() {
       Alert.alert('Ngày không hợp lệ', 'Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.');
       return;
     }
-    if (Number(leaveForm.total_days) <= 0) {
-      Alert.alert('Số ngày không hợp lệ', 'Số ngày nghỉ phải lớn hơn 0.');
+    const days = Number(leaveForm.total_days.replace(',', '.'));
+    if (days === 0.5 && leaveForm.start_date !== leaveForm.end_date) {
+      Alert.alert('Nghỉ nửa ngày', 'Ngày bắt đầu và kết thúc phải trùng nhau.');
+      return;
+    }
+    if (!(days > 0 && Number.isInteger(days * 2))) {
+      Alert.alert('Số ngày không hợp lệ', 'Nhập số ngày theo từng nửa ngày, tối thiểu 0,5 ngày.');
       return;
     }
 
@@ -408,7 +419,8 @@ export default function EmployeeApp() {
     try {
       await api.createLeaveRequest({
         ...leaveForm,
-        total_days: Number(leaveForm.total_days || 1),
+        total_days: days,
+        leave_period: days === 0.5 ? leaveForm.leave_period : undefined,
       });
       setLeaveForm((prev) => ({ ...prev, reason: '' }));
       await loadDashboard();
@@ -456,44 +468,12 @@ export default function EmployeeApp() {
 
   if (!session.accessToken || !session.user) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <StatusBar barStyle="dark-content" />
-        <ScrollView contentContainerStyle={styles.loginContent} keyboardShouldPersistTaps="handled">
-          <View style={styles.brandMark}>
-            <UserRound color="#FFFFFF" size={34} />
-          </View>
-          <Text style={styles.loginTitle}>IndustrialHR Employee</Text>
-          <Text style={styles.loginSubtitle}>Đăng nhập để xem thẻ nhân viên, chấm công, bảng lương và tương tác trợ lý AI.</Text>
-
-          <View style={styles.card}>
-            <Input label="Username" value={loginForm.username} onChangeText={(username) => setLoginForm({ ...loginForm, username })} autoCapitalize="none" />
-            <Input label="Password" value={loginForm.password} onChangeText={(password) => setLoginForm({ ...loginForm, password })} secureTextEntry />
-
-            <TouchableOpacity style={styles.primaryButton} onPress={handleLogin} disabled={loading}>
-              {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryButtonText}>Đăng nhập</Text>}
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.secondaryButton} onPress={() => setSettingsOpen(true)}>
-              <Settings size={16} color={colors.primary} />
-              <Text style={styles.secondaryButtonText}>Cấu hình API Gateway</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.hint}>Tài khoản Demo: an.nguyen / password123</Text>
-        </ScrollView>
-        <SettingsModal
-          visible={settingsOpen}
-          value={urlDraft}
-          onChange={setUrlDraft}
-          onClose={() => setSettingsOpen(false)}
-          onSave={async () => {
-            const normalized = normalizeAdminUrl(urlDraft);
-            await saveAdminUrl(normalized);
-            setSession((prev) => ({ ...prev, adminUrl: normalized }));
-            setSettingsOpen(false);
-          }}
-        />
-      </SafeAreaView>
+      <EmployeeLogin
+        loginForm={loginForm}
+        setLoginForm={setLoginForm}
+        handleLogin={handleLogin}
+        loading={loading}
+      />
     );
   }
 
@@ -516,7 +496,7 @@ export default function EmployeeApp() {
   const annualLeaveLeft = Math.max(0, annualLeaveTotal - approvedAnnualLeaveDays);
   const allRequests = [...data.leaveRequests, ...data.overtimeRequests]
     .sort((a, b) => new Date(requestDate(b) || 0) - new Date(requestDate(a) || 0));
-  const displayName = employee.full_name || session.user.username || 'Nguyễn Văn A';
+  const displayName = employee.full_name || session.user.username || 'Nhân viên';
   const firstName = displayName.split(' ').slice(-1)[0] || displayName;
   const initials = displayName
     .split(' ')
@@ -524,37 +504,49 @@ export default function EmployeeApp() {
     .join('')
     .slice(0, 2)
     .toUpperCase();
-  const todayAssignment = data.assignments[0];
-  const todayKey = toDateInput();
-  const todayAttendance = data.attendance.find((item) => toDateInput(item.work_date) === todayKey);
-  const currentAssignment =
-    data.assignments.find((item) => toDateInput(item.work_date) === todayKey) || todayAssignment;
+  const todayKey = vietnamDay(new Date());
+  const todayAttendance = data.attendance.find(item => vietnamDay(item.work_date) === todayKey);
+  const currentAssignment = data.assignments.find(item => vietnamDay(item.work_date) === todayKey);
+  const confirmedDays = data.attendance.filter(item => attendanceSummary(item).confirmed).length;
   const currentMonth = getMonthTitle(selectedMonth);
 
-  const openDetails = (title, rows) => {
-    setDetailModal({ visible: true, title, rows: rows.filter((row) => row.value !== undefined && row.value !== null) });
+  const openDetails = (title, rows, cancelId) => {
+    setDetailModal({ visible: true, title, cancelId, rows: rows.filter((row) => row.value !== undefined && row.value !== null) });
   };
 
-  const showAttendanceDetails = (item) => openDetails('Chi tiết chấm công', [
-    { label: 'Ngày', value: formatDate(item.work_date) },
-    { label: 'Check-in', value: formatDateTime(item.check_in) },
-    { label: 'Check-out', value: formatDateTime(item.check_out) },
-    { label: 'Trạng thái', value: item.status },
-    { label: 'Đi muộn', value: `${Number(item.late_minutes || 0)} phút` },
-    { label: 'Giờ công', value: item.worked_hours ? `${Number(item.worked_hours).toFixed(1)} giờ` : '-' },
-    { label: 'Thiết bị', value: item.device_id || 'Kiosk Sảnh A' },
-  ]);
+  const showDisputeDetails = item => openDetails('Chi tiết giải trình công', [
+    { label: 'Ngày làm việc', value: vietnamDay(item.work_date) },
+    { label: 'Giờ vào đề nghị', value: displayDisputeTime(item.proposed_check_in) },
+    { label: 'Giờ ra đề nghị', value: displayDisputeTime(item.proposed_check_out) },
+    { label: 'Lý do', value: item.reason },
+    { label: 'Minh chứng', value: item.evidence || '—' },
+    { label: 'Trạng thái', value: disputeStatus[item.status] || item.status },
+    ...(['Approved', 'Rejected'].includes(item.status) ? [
+      { label: 'Phản hồi quản lý', value: item.review_note || '—' },
+    ] : []),
+    ...(item.status === 'Approved' ? [
+      { label: 'Giờ vào đã ghi', value: displayDisputeTime(item.attendance_id?.check_in) },
+      { label: 'Giờ ra đã ghi', value: displayDisputeTime(item.attendance_id?.check_out) },
+    ] : []),
+  ], item.status === 'Pending' ? item._id : undefined);
 
-  const showPayrollDetails = (item) => openDetails(`Phiếu lương ${item.month}/${item.year}`, [
-    { label: 'Trạng thái', value: item.status || 'Draft' },
-    { label: 'Tổng giờ công', value: `${Number(item.total_work_hours || 0)}h` },
-    { label: 'Tổng giờ OT', value: `${Number(item.total_overtime_hours || 0)}h` },
-    { label: 'Lương cơ bản', value: formatMoney(item.basic_salary) },
-    { label: 'Lương OT', value: formatMoney(item.overtime_salary) },
-    { label: 'Phụ cấp', value: formatMoney(item.allowance) },
-    { label: 'Khấu trừ', value: formatMoney(item.deduction) },
-    { label: 'Thực lãnh', value: formatMoney(item.net_salary) },
-  ]);
+  const showAttendanceDetails = item => {
+    const { status, hours } = attendanceSummary(item);
+    openDetails('Chi tiết chấm công', [
+      { label: 'Ngày', value: vietnamDay(item.work_date) },
+      { label: 'Giờ vào', value: displayDisputeTime(item.check_in) },
+      { label: 'Giờ ra', value: displayDisputeTime(item.check_out) },
+      { label: 'Trạng thái', value: status },
+      { label: 'Đi muộn', value: Number(item.late_minutes || 0) + ' phút' },
+      { label: 'Giờ công xác nhận', value: hours == null ? '—' : hours + ' giờ' },
+      { label: 'Nguồn', value: item.is_offline ? 'Kiosk gửi bù' : item.method === 'manual' ? 'Nhập thủ công' : 'Kiosk' },
+    ]);
+  };
+
+  const formatLeaveDuration = (item) => {
+    const period = item.total_days === 0.5 && { morning: 'buổi sáng', afternoon: 'buổi chiều' }[item.leave_period];
+    return `${item.total_days} ngày${period ? ' · ' + period : ''}`;
+  };
 
   const showRequestDetails = (item) => {
     if (item.status === 'Pending' && item.total_days !== undefined) {
@@ -583,7 +575,7 @@ export default function EmployeeApp() {
             { label: 'Loại phép', value: item.type },
             { label: 'Từ ngày', value: formatDate(item.start_date) },
             { label: 'Đến ngày', value: formatDate(item.end_date) },
-            { label: 'Số ngày', value: `${item.total_days} ngày` },
+            { label: 'Số ngày', value: formatLeaveDuration(item) },
             { label: 'Trạng thái', value: item.status },
             { label: 'Lý do', value: item.reason },
           ]) },
@@ -596,7 +588,7 @@ export default function EmployeeApp() {
     openDetails(item.work_date ? 'Chi tiết tăng ca' : 'Chi tiết nghỉ phép', [
       { label: 'Loại', value: item.type },
       { label: 'Ngày', value: item.work_date ? formatDate(item.work_date) : `${formatDate(item.start_date)} - ${formatDate(item.end_date)}` },
-      { label: 'Số ngày/giờ', value: item.work_date ? `${item.hours}h` : `${item.total_days} ngày` },
+      { label: 'Số ngày/giờ', value: item.work_date ? `${item.hours}h` : formatLeaveDuration(item) },
       { label: 'Trạng thái', value: item.status },
       { label: 'Lý do', value: item.reason },
       { label: 'Ghi chú duyệt', value: item.review_note },
@@ -625,13 +617,11 @@ export default function EmployeeApp() {
 
   // 1. TAB TRANG CHỦ & THẺ NHÂN VIÊN SỐ (Khớp Hình 3.15)
   const renderHome = () => {
-    const shiftName = currentAssignment?.shift_id?.shift_name || 'Ca Hành Chính';
-    const shiftStartTime = currentAssignment?.shift_id?.start_time || '08:00';
-    const shiftEndTime = currentAssignment?.shift_id?.end_time || '17:00';
-    const checkInTimeStr = todayAttendance?.check_in
-      ? new Date(todayAttendance.check_in).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-      : null;
-    const deviceLocation = todayAttendance?.device_id || 'KIOSK SẢNH A';
+    const shiftName = currentAssignment?.shift_id?.shift_name || 'Chưa có phân ca';
+    const shiftStartTime = currentAssignment?.shift_id?.start_time;
+    const shiftEndTime = currentAssignment?.shift_id?.end_time;
+    const checkInTimeStr = vietnamClock(todayAttendance?.check_in);
+    const todayStatus = todayAttendance && attendanceSummary(todayAttendance);
 
     return (
       <>
@@ -642,14 +632,14 @@ export default function EmployeeApp() {
           </View>
           <View style={styles.homeUserInfo}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.homeUserName} numberOfLines={1}>
+              <Text style={styles.homeUserName} numberOfLines={2}>
                 {displayName.toUpperCase()}
               </Text>
               <View style={styles.homeCodeBadge}>
-                <Text style={styles.homeCodeBadgeText}>{employee.employee_code || 'NV001'}</Text>
+                <Text style={styles.homeCodeBadgeText}>{employee.employee_code || '—'}</Text>
               </View>
             </View>
-            <Text style={styles.homeUserRole} numberOfLines={1}>
+            <Text style={styles.homeUserRole} numberOfLines={2}>
               {employee.position || 'Kỹ sư phần mềm cao cấp'} - {employee.department || 'Khối Kỹ thuật'}
             </Text>
           </View>
@@ -674,7 +664,7 @@ export default function EmployeeApp() {
         <View style={styles.idCard}>
           <View style={styles.idCardHeader}>
             <View style={styles.idCardChipRow}>
-              <CreditCard size={13} color="#FDE047" />
+              <CreditCard size={13} color="#B7D6FF" />
               <Text style={styles.idCardTag}>THẺ NHÂN VIÊN SỐ</Text>
             </View>
             <Text style={styles.idCardCompany}>CÔNG TY HRMS TECH</Text>
@@ -697,25 +687,25 @@ export default function EmployeeApp() {
             <View style={styles.idCardInfoWrap}>
               <View style={styles.idCardField}>
                 <Text style={styles.idCardFieldLabel}>Họ và tên:</Text>
-                <Text style={styles.idCardName} numberOfLines={1}>
+                <Text style={styles.idCardName} numberOfLines={2}>
                   {displayName.toUpperCase()}
                 </Text>
               </View>
               <View style={styles.idCardRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.idCardFieldLabel}>Mã NV:</Text>
-                  <Text style={styles.idCardValueCode}>{employee.employee_code || 'NV001'}</Text>
+                  <Text style={styles.idCardValueCode}>{employee.employee_code || '—'}</Text>
                 </View>
                 <View style={{ flex: 1.3 }}>
                   <Text style={styles.idCardFieldLabel}>Phòng ban:</Text>
-                  <Text style={styles.idCardValue} numberOfLines={1}>
+                  <Text style={styles.idCardValue} numberOfLines={2}>
                     {employee.department || 'Khối Kỹ thuật'}
                   </Text>
                 </View>
               </View>
               <View style={styles.idCardField}>
                 <Text style={styles.idCardFieldLabel}>Chức danh:</Text>
-                <Text style={styles.idCardValue} numberOfLines={1}>
+                <Text style={styles.idCardValue} numberOfLines={2}>
                   {employee.position || 'Kỹ sư phần mềm'}
                 </Text>
               </View>
@@ -723,7 +713,7 @@ export default function EmployeeApp() {
 
             <View style={styles.idCardQrCol}>
               <View style={styles.idCardQrBox}>
-                <QrCode size={44} color="#1E1B4B" />
+                <QrCode size={44} color="#102B50" />
               </View>
               <Text style={styles.idCardQrCaption}>MÃ QR ĐỊNH DANH</Text>
             </View>
@@ -746,7 +736,7 @@ export default function EmployeeApp() {
             <View style={styles.cardTitleRow}>
               <Briefcase size={18} color={colors.primary} />
               <Text style={styles.sectionTitle}>
-                CA LÀM VIỆC HÔM NAY: {formatDate(new Date())}
+                HÔM NAY · {todayKey.split('-').reverse().join('/')}
               </Text>
             </View>
             <Pill text={shiftName} tone="purple" />
@@ -756,36 +746,36 @@ export default function EmployeeApp() {
             <Text style={styles.shiftInfoBullet}>•</Text>
             <Text style={styles.shiftInfoLabel}>Phân ca:</Text>
             <Text style={styles.shiftInfoValue}>
-              {shiftName} ({shiftStartTime} - {shiftEndTime})
+              {shiftStartTime && shiftEndTime ? shiftStartTime + ' – ' + shiftEndTime : '—'}
             </Text>
           </View>
 
           <View
             style={[
               styles.attendanceStatusBanner,
-              todayAttendance?.check_in
+              todayStatus?.confirmed
                 ? styles.attendanceStatusSuccess
                 : styles.attendanceStatusPending,
             ]}
           >
             <CalendarCheck
               size={18}
-              color={todayAttendance?.check_in ? colors.green : colors.amber}
+              color={todayStatus?.confirmed ? colors.green : colors.amber}
             />
             <View style={{ flex: 1, marginLeft: 8 }}>
               <Text
                 style={[
                   styles.attendanceStatusText,
-                  { color: todayAttendance?.check_in ? colors.green : colors.amber },
+                  { color: todayStatus?.confirmed ? colors.green : colors.amber },
                 ]}
               >
                 {todayAttendance?.check_in
-                  ? `[ ĐÃ CHECK-IN LÚC ${checkInTimeStr} TẠI ${deviceLocation} ]`
+                  ? 'Giờ vào ' + checkInTimeStr + ' · ' + todayStatus.status
                   : '[ CHƯA CÓ GHI NHẬN CHECK-IN HÔM NAY ]'}
               </Text>
               {todayAttendance?.check_out && (
                 <Text style={styles.attendanceCheckOutSub}>
-                  Đã check-out lúc: {formatTime(todayAttendance.check_out)}
+                  Giờ ra {displayDisputeTime(todayAttendance.check_out)}
                 </Text>
               )}
             </View>
@@ -801,8 +791,8 @@ export default function EmployeeApp() {
               activeOpacity={0.8}
               onPress={() => setActiveTab('salary')}
             >
-              <View style={[styles.quickAccessIconBg, { backgroundColor: '#FEF9E7' }]}>
-                <Wallet size={20} color="#B7950B" />
+              <View style={[styles.quickAccessIconBg, { backgroundColor: '#EAF2FF' }]}>
+                <Wallet size={20} color="#215FE0" />
               </View>
               <Text style={styles.quickAccessItemLabel}>Xem Bảng Lương</Text>
             </TouchableOpacity>
@@ -812,8 +802,8 @@ export default function EmployeeApp() {
               activeOpacity={0.8}
               onPress={() => setActiveTab('leave')}
             >
-              <View style={[styles.quickAccessIconBg, { backgroundColor: '#EBF5FB' }]}>
-                <Plus size={20} color="#2471A3" />
+              <View style={[styles.quickAccessIconBg, { backgroundColor: '#EAF2FF' }]}>
+                <Plus size={20} color="#215FE0" />
               </View>
               <Text style={styles.quickAccessItemLabel}>Xin Nghỉ Phép</Text>
             </TouchableOpacity>
@@ -836,7 +826,7 @@ export default function EmployeeApp() {
               activeOpacity={0.8}
               onPress={() => setAiAssistantOpen(true)}
             >
-              <View style={[styles.quickAccessIconBg, { backgroundColor: '#F4ECF7' }]}>
+              <View style={[styles.quickAccessIconBg, { backgroundColor: '#DDEBFF' }]}>
                 <Bot size={20} color={colors.primary} />
               </View>
               <Text
@@ -893,7 +883,7 @@ export default function EmployeeApp() {
         </Text>
         <View style={styles.attendanceReportStatsRow}>
           <Text style={styles.attendanceReportStatText}>
-            Tổng ngày công: <Text style={{ fontWeight: '900', color: colors.primary }}>{data.attendance.length} công</Text>
+            Đã xác nhận: <Text style={{ fontWeight: '900', color: colors.primary }}>{confirmedDays} ngày</Text>
           </Text>
           <Text style={styles.attendanceReportStatDivider}>|</Text>
           <Text style={styles.attendanceReportStatText}>
@@ -906,43 +896,40 @@ export default function EmployeeApp() {
 
       {/* Thống kê 4 ô chỉ số */}
       <View style={styles.statsGrid}>
-        <Stat icon={CalendarCheck} label="Đi làm" value={`${data.attendance.length}`} color={colors.green} />
-        <Stat icon={Clock3} label="Trễ / Về sớm" value={`${lateMinutes}p`} color={lateMinutes > 0 ? colors.amber : colors.green} />
-        <Stat icon={Plane} label="Nghỉ phép" value={data.leaveRequests.length} color={colors.slate} />
-        <Stat icon={RefreshCcw} label="Tăng ca" value={data.overtimeRequests.length} color={colors.primary} featured />
+        <Stat icon={CalendarCheck} label="Bản công" value={`${data.attendance.length}`} color={colors.green} />
+        <Stat icon={Clock3} label="Đi muộn" value={`${lateMinutes}p`} color={lateMinutes > 0 ? colors.amber : colors.green} />
+        <Stat icon={AlertCircle} label="Công chờ duyệt" value={data.attendance.filter(item => item.review_status === 'pending_review').length} color={colors.amber} />
+        <Stat icon={FileText} label="Đơn giải trình" value={data.disputes.length} color={colors.primary} featured />
       </View>
 
       {/* Danh sách nhật ký chấm công chi tiết theo dòng (Hình 3.16) */}
       <Section title="Chi tiết ngày công" icon={CalendarCheck}>
         {data.attendance.map((item) => {
-          const dayName = formatDayOfWeek(item.work_date);
-          const dayStr = `${dayName}, ${formatDate(item.work_date).slice(0, 5)}`;
-          const checkInStr = item.check_in ? formatTime(item.check_in) : '--:--';
-          const checkOutStr = item.check_out ? formatTime(item.check_out) : '--:--';
-          const isLate = Number(item.late_minutes || 0) > 0;
-          const workedHours = item.worked_hours ? `${Number(item.worked_hours).toFixed(1)} giờ` : (isLate ? `Đi muộn ${item.late_minutes}p` : '8.0 giờ');
-
+          const day = vietnamDay(item.work_date);
+          const dayStr = formatDayOfWeek(day) + ', ' + day.slice(5).split('-').reverse().join('/');
+          const checkInStr = vietnamClock(item.check_in) || '--:--';
+          const checkOutStr = item.check_out && vietnamDay(item.check_out) !== day
+            ? displayDisputeTime(item.check_out) : vietnamClock(item.check_out) || '--:--';
+          const { status, hours } = attendanceSummary(item);
+          const late = Number(item.late_minutes || 0);
           return (
             <View key={item._id} style={styles.attendanceDetailRow}>
-              <View style={{ flex: 1 }}>
+              <TouchableOpacity style={{ flex: 1 }} onPress={() => showAttendanceDetails(item)}>
                 <Text style={styles.attendanceRowDayText}>
-                  • {dayStr}: <Text style={styles.attendanceRowTimeText}>{checkInStr} - {checkOutStr}</Text> ({workedHours})
+                  {dayStr} · <Text style={styles.attendanceRowTimeText}>{checkInStr} – {checkOutStr}</Text>
                 </Text>
-              </View>
-              {isLate ? (
-                <TouchableOpacity
-                  style={styles.disputeActionBtn}
-                  activeOpacity={0.8}
-                  onPress={() => setDisputeModal({ visible: true, initialAttendance: item })}
-                >
-                  <AlertCircle size={13} color="#FFFFFF" />
-                  <Text style={styles.disputeActionBtnText}>Báo Sai !</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={styles.onTimeBadge}>
-                  <Text style={styles.onTimeBadgeText}>Đúng giờ</Text>
-                </View>
-              )}
+                <Text style={styles.attendanceRowDayText}>
+                  {[status, hours != null && hours + ' giờ', late > 0 && 'Trễ ' + late + ' phút'].filter(Boolean).join(' · ')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.disputeActionBtn}
+                activeOpacity={0.8}
+                onPress={() => setDisputeModal({ visible: true, initialAttendance: item })}
+              >
+                <AlertCircle size={15} color={colors.rose} />
+                <Text style={styles.disputeActionBtnText}>Giải trình</Text>
+              </TouchableOpacity>
             </View>
           );
         })}
@@ -954,22 +941,14 @@ export default function EmployeeApp() {
         {data.disputes.map((item) => (
           <ListItem
             key={item._id}
-            title={`Giải trình ngày ${formatDate(item.work_date)}`}
+            title={`Giải trình ngày ${vietnamDay(item.work_date)}`}
             subtitle={item.reason || item.dispute_type}
-            meta={item.status}
+            meta={disputeStatus[item.status] || item.status}
             tone={statusTone(item.status)}
-            onPress={() => openDetails('Chi tiết giải trình công', [
-              { label: 'Ngày', value: formatDate(item.work_date) },
-              { label: 'Loại', value: item.dispute_type },
-              { label: 'Giờ vào đề nghị', value: item.proposed_check_in || '-' },
-              { label: 'Giờ ra đề nghị', value: item.proposed_check_out || '-' },
-              { label: 'Lý do', value: item.reason },
-              { label: 'Trạng thái', value: item.status },
-              { label: 'Phản hồi quản lý', value: item.review_note || 'Đang chờ duyệt' },
-            ])}
+            onPress={() => showDisputeDetails(item)}
           />
         ))}
-        {!data.disputes.length && <Empty text="Chưa có đơn giải trình công nào." />}
+        {!data.disputes.length && <Empty text="Chưa có đơn giải trình công trong tháng." />}
       </Section>
 
       <Section title="Lịch phân ca làm việc" icon={Clock3}>
@@ -977,11 +956,11 @@ export default function EmployeeApp() {
           <ListItem
             key={item._id}
             title={formatDate(item.work_date)}
-            subtitle={item.shift_id?.shift_name || 'Ca chuẩn'}
-            meta={`${item.shift_id?.start_time || '08:00'} - ${item.shift_id?.end_time || '17:00'}`}
+            subtitle={item.shift_id?.shift_name || 'Chưa rõ ca'}
+            meta={`${item.shift_id?.start_time || '—'} - ${item.shift_id?.end_time || '—'}`}
             onPress={() => openDetails('Chi tiết ca làm', [
               { label: 'Ngày', value: formatDate(item.work_date) },
-              { label: 'Ca', value: item.shift_id?.shift_name || 'Ca chuẩn' },
+              { label: 'Ca', value: item.shift_id?.shift_name || 'Chưa rõ ca' },
               { label: 'Bắt đầu', value: item.shift_id?.start_time },
               { label: 'Kết thúc', value: item.shift_id?.end_time },
               { label: 'Giờ tiêu chuẩn', value: item.shift_id?.standard_hours ? `${item.shift_id.standard_hours}h` : '-' },
@@ -993,125 +972,76 @@ export default function EmployeeApp() {
     </>
   );
 
-  // 3. MÀN HÌNH TRA CỨU BẢNG LƯƠNG & PHIẾU LƯƠNG ĐIỆN TỬ (Khớp Hình 3.17)
   const renderSalary = () => {
-    const basicSalary = Number(latestPayroll?.basic_salary || 15000000);
-    const otSalary = Number(latestPayroll?.overtime_salary || 613636);
-    const allowance = Number(latestPayroll?.allowance || 1230000);
-    const grossIncome = basicSalary + otSalary + allowance;
-
-    // Chi tiết trích trừ theo luật định (BHXH 8%, BHYT 1.5%, BHTN 1%, TNCN)
-    const bhxh = Math.round(basicSalary * 0.08);
-    const bhyt = Math.round(basicSalary * 0.015);
-    const bhtn = Math.round(basicSalary * 0.01);
-    const statutoryDeductions = bhxh + bhyt + bhtn;
-    const tax = Number(latestPayroll?.tax || 0);
-    const totalDeductions = statutoryDeductions + tax;
-    const netSalary = Number(latestPayroll?.net_salary || (grossIncome - totalDeductions));
-
+    const money = value => value == null ? '—' : formatMoney(value);
+    const hours = value => value == null ? '—' : value + ' giờ';
+    const sections = item => [
+      { title: 'Giờ công', rows: [
+        ['Tổng giờ làm', hours(item.workHours)],
+        ['Giờ tăng ca', hours(item.overtimeHours)],
+      ] },
+      { title: 'Thu nhập', rows: [
+        ['Lương cơ bản theo công', money(item.basic)],
+        ['Lương tăng ca', money(item.overtime)],
+        ['Phụ cấp ca đêm', money(item.night)],
+        ['Phụ cấp khác', money(item.allowance)],
+        ['Tổng thu nhập', money(item.gross), true],
+      ] },
+      { title: 'Khấu trừ', rows: [
+        ['Bảo hiểm', money(item.insurance)],
+        ['Thuế thu nhập cá nhân', money(item.tax)],
+        ['Tổng khấu trừ', money(item.deduction), true],
+      ] },
+    ];
+    const showDetails = item => openDetails('Phiếu lương ' + item.month + '/' + item.year, [
+      ...sections(item).flatMap(section => section.rows.map(([label, value]) => ({ label, value }))),
+      { label: 'Thực nhận', value: money(item.net) },
+    ]);
     return (
       <>
-        {/* Nút quay lại trang chủ */}
         <TouchableOpacity style={styles.salaryBackButton} onPress={() => setActiveTab('home')}>
           <ChevronLeft size={20} color={colors.primary} />
-          <Text style={styles.salaryBackButtonText}>Quay lại Trang Chủ</Text>
+          <Text style={styles.salaryBackButtonText}>Quay lại trang chủ</Text>
         </TouchableOpacity>
-
-        {/* Khung Phiếu Lương Điện Tử chuẩn Hình 3.17 */}
-        <View style={styles.payslipContainer}>
-          <View style={styles.payslipHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.payslipMainTitle}>
-                PHIẾU LƯƠNG ĐIỆN TỬ - KỲ LƯƠNG: THÁNG {latestPayroll?.month || (selectedMonth.getMonth() + 1)}/{latestPayroll?.year || selectedMonth.getFullYear()}
-              </Text>
-              <Text style={styles.payslipEmployeeInfo}>
-                Nhân viên: {displayName} ({employee.employee_code || 'NV001'}) - {employee.department || 'Kỹ thuật Lõi'}
-              </Text>
+        {latestPayroll ? (
+          <View style={styles.payslipContainer}>
+            <View style={styles.payslipHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.payslipMainTitle}>Phiếu lương tháng {latestPayroll.month}/{latestPayroll.year}</Text>
+                <Text style={styles.payslipEmployeeInfo}>
+                  {[displayName, employee.employee_code, employee.department].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+              <Pill text="Đã chốt" tone="green" />
             </View>
-            <Pill text={latestPayroll?.status || 'Finalized'} tone={statusTone(latestPayroll?.status || 'Finalized')} />
-          </View>
-
-          {/* CÁC KHOẢN THU NHẬP (GROSS) */}
-          <View style={styles.payslipSection}>
-            <Text style={styles.payslipSectionHeader}>CÁC KHOẢN THU NHẬP (GROSS):</Text>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Lương thỏa thuận hợp đồng:</Text>
-              <Text style={styles.payslipLineValue}>{formatMoney(basicSalary)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Lương ngày công thực tế (22/22 công):</Text>
-              <Text style={styles.payslipLineValue}>{formatMoney(basicSalary)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Tiền làm thêm giờ (OT 4 giờ ngày thường):</Text>
-              <Text style={styles.payslipLineValue}>{formatMoney(otSalary)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Phụ cấp ăn trưa và đi lại:</Text>
-              <Text style={styles.payslipLineValue}>{formatMoney(allowance)}</Text>
-            </View>
-            <View style={[styles.payslipLine, styles.payslipSubtotalLine]}>
-              <Text style={styles.payslipSubtotalLabel}>{'=> TỔNG THU NHẬP CHỊU THUẾ:'}</Text>
-              <Text style={styles.payslipSubtotalValue}>{formatMoney(grossIncome)}</Text>
+            {sections(latestPayroll).map(section => (
+              <View key={section.title} style={styles.payslipSection}>
+                <Text style={styles.payslipSectionHeader}>{section.title}</Text>
+                {section.rows.map(([label, value, total]) => (
+                  <View key={label} style={[styles.payslipLine, total && styles.payslipSubtotalLine]}>
+                    <Text style={total ? styles.payslipSubtotalLabel : styles.payslipLineLabel}>{label}</Text>
+                    <Text style={total ? styles.payslipSubtotalValue : styles.payslipLineValue}>{value}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+            <View style={styles.payslipNetBox}>
+              <Text style={styles.payslipNetLabel}>THỰC NHẬN</Text>
+              <Text style={styles.payslipNetValue}>{money(latestPayroll.net)}</Text>
             </View>
           </View>
-
-          {/* CÁC KHOẢN KHẤU TRỪ THEO QUY ĐỊNH */}
-          <View style={styles.payslipSection}>
-            <Text style={styles.payslipSectionHeader}>CÁC KHOẢN KHẤU TRỪ THEO QUY ĐỊNH:</Text>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Bảo hiểm xã hội (BHXH 8%):</Text>
-              <Text style={[styles.payslipLineValue, { color: colors.rose }]}>-{formatMoney(bhxh)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Bảo hiểm y tế (BHYT 1.5%):</Text>
-              <Text style={[styles.payslipLineValue, { color: colors.rose }]}>-{formatMoney(bhyt)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Bảo hiểm thất nghiệp (BHTN 1%):</Text>
-              <Text style={[styles.payslipLineValue, { color: colors.rose }]}>-{formatMoney(bhtn)}</Text>
-            </View>
-            <View style={styles.payslipLine}>
-              <Text style={styles.payslipLineLabel}>- Thuế thu nhập cá nhân (TNCN):</Text>
-              <Text style={[styles.payslipLineValue, { color: colors.rose }]}>-{formatMoney(tax)}</Text>
-            </View>
-            <View style={[styles.payslipLine, styles.payslipSubtotalLine]}>
-              <Text style={styles.payslipSubtotalLabel}>{'=> TỔNG CÁC KHOẢN KHẤU TRỪ:'}</Text>
-              <Text style={[styles.payslipSubtotalValue, { color: colors.rose }]}>-{formatMoney(totalDeductions)}</Text>
-            </View>
-          </View>
-
-          {/* SỐ TIỀN THỰC NHẬN (NET CHUYỂN KHOẢN) */}
-          <View style={styles.payslipNetBox}>
-            <Text style={styles.payslipNetLabel}>SỐ TIỀN THỰC NHẬN (NET CHUYỂN KHOẢN):</Text>
-            <Text style={styles.payslipNetValue}>{formatMoney(netSalary)}</Text>
-          </View>
-
-          {/* Nút tải phiếu lương PDF */}
-          <TouchableOpacity
-            style={styles.payslipDownloadBtn}
-            activeOpacity={0.8}
-            onPress={() => Alert.alert('Tải phiếu lương', 'Phiếu lương điện tử PDF bảo mật đã được tải về thiết bị thành công.')}
-          >
-            <CreditCard size={18} color="#FFFFFF" />
-            <Text style={styles.payslipDownloadBtnText}>[ TẢI PHIẾU LƯƠNG ĐỊNH DẠNG PDF BẢO MẬT ]</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Lịch sử phiếu lương các tháng trước */}
-        <Section title="Lịch sử phiếu lương các tháng" icon={Wallet}>
-          {data.payroll.slice(0, 6).map((item) => (
-            <ListItem
-              key={item._id}
-              title={`Kỳ lương Tháng ${item.month}/${item.year}`}
-              subtitle={`Thực nhận: ${formatMoney(item.net_salary)}`}
-              meta={item.status || 'Draft'}
-              tone={statusTone(item.status || 'Draft')}
-              onPress={() => showPayrollDetails(item)}
-            />
-          ))}
-          {!data.payroll.length && <Empty text="Chưa có dữ liệu bảng lương." />}
-        </Section>
+        ) : (
+          <Empty text={loading ? 'Đang tải phiếu lương…' : data.payrollError
+            ? 'Không tải được phiếu lương. Kéo xuống để thử lại.' : 'Chưa có phiếu lương đã chốt.'} />
+        )}
+        {data.payroll.length > 1 && (
+          <Section title="Các kỳ đã chốt trước đó" icon={Wallet}>
+            {data.payroll.slice(1).map(item => (
+              <ListItem key={item._id} title={'Tháng ' + item.month + '/' + item.year}
+                subtitle={'Thực nhận ' + money(item.net)} meta="Đã chốt" tone="green" onPress={() => showDetails(item)} />
+            ))}
+          </Section>
+        )}
       </>
     );
   };
@@ -1164,10 +1094,20 @@ export default function EmployeeApp() {
               onChange={(type) => setLeaveForm({ ...leaveForm, type })}
             />
             <View style={styles.twoCols}>
-              <Input label="Từ ngày" value={leaveForm.start_date} onChangeText={(start_date) => setLeaveForm({ ...leaveForm, start_date })} />
-              <Input label="Đến ngày" value={leaveForm.end_date} onChangeText={(end_date) => setLeaveForm({ ...leaveForm, end_date })} />
+              <View style={styles.formColumn}>
+                <Input label="Từ ngày" value={leaveForm.start_date} onChangeText={(start_date) => setLeaveForm({ ...leaveForm, start_date })} />
+              </View>
+              <View style={styles.formColumn}>
+                <Input label="Đến ngày" value={leaveForm.end_date} onChangeText={(end_date) => setLeaveForm({ ...leaveForm, end_date })} />
+              </View>
             </View>
             <Input label="Số ngày nghỉ" value={leaveForm.total_days} onChangeText={(total_days) => setLeaveForm({ ...leaveForm, total_days })} keyboardType="decimal-pad" />
+            {Number(leaveForm.total_days.replace(',', '.')) === 0.5 && (
+              <Segmented value={leaveForm.leave_period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}
+                options={['Buổi sáng', 'Buổi chiều']}
+                onChange={(value) => setLeaveForm({ ...leaveForm, leave_period: value === 'Buổi sáng' ? 'morning' : 'afternoon' })}
+              />
+            )}
             <Input label="Lý do xin nghỉ" value={leaveForm.reason} onChangeText={(reason) => setLeaveForm({ ...leaveForm, reason })} />
             <TouchableOpacity style={styles.primaryButton} onPress={submitLeave} disabled={loading}>
               <Text style={styles.primaryButtonText}>Nộp đơn xin nghỉ</Text>
@@ -1176,8 +1116,12 @@ export default function EmployeeApp() {
 
           <Section title="Đăng ký làm thêm giờ (OT)" icon={Clock3}>
             <View style={styles.twoCols}>
-              <Input label="Ngày làm OT" value={otForm.work_date} onChangeText={(work_date) => setOtForm({ ...otForm, work_date })} />
-              <Input label="Số giờ" value={otForm.hours} onChangeText={(hours) => setOtForm({ ...otForm, hours })} keyboardType="decimal-pad" />
+              <View style={styles.formColumn}>
+                <Input label="Ngày làm OT" value={otForm.work_date} onChangeText={(work_date) => setOtForm({ ...otForm, work_date })} />
+              </View>
+              <View style={styles.formColumn}>
+                <Input label="Số giờ" value={otForm.hours} onChangeText={(hours) => setOtForm({ ...otForm, hours })} keyboardType="decimal-pad" />
+              </View>
             </View>
             <Segmented
               value={otForm.type}
@@ -1194,7 +1138,7 @@ export default function EmployeeApp() {
             {allRequests.map((item) => (
               <ListItem
                 key={item._id}
-                title={item.work_date ? `Tăng ca ${formatDate(item.work_date)}` : `Nghỉ ${item.type} (${item.total_days} ngày)`}
+                title={item.work_date ? `Tăng ca ${formatDate(item.work_date)}` : `Nghỉ ${item.type} (${formatLeaveDuration(item)})`}
                 subtitle={item.reason || formatDate(item.start_date || item.work_date)}
                 meta={item.status}
                 tone={statusTone(item.status)}
@@ -1239,7 +1183,7 @@ export default function EmployeeApp() {
   const renderMessages = () => (
     <>
       <View style={styles.pageTitleRow}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.pageTitle}>Tin nhắn nội bộ</Text>
           <Text style={styles.subtitle}>Trò chuyện 1-1 và thảo luận nhóm phòng ban.</Text>
         </View>
@@ -1330,7 +1274,6 @@ export default function EmployeeApp() {
             { label: 'Chức danh', value: employee.position },
           ])}
         />
-        <ProfileMenu icon={Settings} label="Cấu hình API kết nối" onPress={() => setSettingsOpen(true)} />
         <ProfileMenu icon={Briefcase} label="Hợp đồng lao động" onPress={() => activeContract && showContractDetails(activeContract)} />
         <ProfileMenu icon={Laptop} label="Tài sản bàn giao" onPress={() => data.assets[0] && showAssetDetails(data.assets[0])} />
         <ProfileMenu icon={LogOut} label="Đăng xuất khỏi thiết bị" danger onPress={api.logout} />
@@ -1397,7 +1340,7 @@ export default function EmployeeApp() {
 
       {!!dashboardWarning && (
         <View style={styles.warningBar}>
-          <Text style={styles.warningTitle}>Một số dịch vụ nội bộ phản hồi chậm</Text>
+          <Text style={styles.warningTitle}>Cần kiểm tra lại dữ liệu</Text>
           <Text style={styles.warningText}>{dashboardWarning}</Text>
         </View>
       )}
@@ -1427,11 +1370,11 @@ export default function EmployeeApp() {
           try {
             setLoading(true);
             await api.createAttendanceDispute(payload);
-            setDisputeModal({ visible: false, initialAttendance: null });
-            await loadDashboard();
             Alert.alert('Đã gửi', 'Yêu cầu báo sai công đã được chuyển đến phòng nhân sự.');
-          } catch (err) {
-            Alert.alert('Gửi thất bại', err.message);
+            const month = new Date(payload.work_date + 'T12:00:00');
+            setActiveTab('attendance');
+            if (getMonthTitle(month) !== currentMonth) setSelectedMonth(month);
+            else loadDashboard().catch(() => setDashboardWarning('Đã gửi đơn. Kéo xuống để tải lại danh sách.'));
           } finally {
             setLoading(false);
           }
@@ -1440,8 +1383,10 @@ export default function EmployeeApp() {
 
       {/* MODAL 2: Trợ Lý AI Cá Nhân (Ollama Local LLM) */}
       <AiAssistantModal
+        key={employeeId}
         visible={aiAssistantOpen}
         onClose={() => setAiAssistantOpen(false)}
+        onSubmitted={() => loadDashboard().catch(() => Alert.alert('Đã gửi đơn', 'Hãy tải lại để xem dữ liệu mới.'))}
         api={api}
         employeeName={displayName}
       />
@@ -1549,70 +1494,72 @@ export default function EmployeeApp() {
         }}
       />
 
-      {/* Settings Modal & Detail Modal */}
-      <SettingsModal
-        visible={settingsOpen}
-        value={urlDraft}
-        onChange={setUrlDraft}
-        onClose={() => setSettingsOpen(false)}
-        onSave={async () => {
-          const normalized = normalizeAdminUrl(urlDraft);
-          await saveAdminUrl(normalized);
-          setSession((prev) => ({ ...prev, adminUrl: normalized }));
-          setSettingsOpen(false);
-        }}
-      />
-
       <DetailModal
         visible={detailModal.visible}
         title={detailModal.title}
         rows={detailModal.rows}
+        onCancel={detailModal.cancelId ? async () => {
+          await api.cancelAttendanceDispute(detailModal.cancelId);
+          loadDashboard().catch(() => setDashboardWarning('Đã hủy đơn. Kéo xuống để tải lại danh sách.'));
+        } : undefined}
         onClose={() => setDetailModal({ visible: false, title: '', rows: [] })}
       />
     </SafeAreaView>
   );
 }
 
-function SettingsModal({ visible, value, onChange, onClose, onSave }) {
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
-          <Text style={styles.sectionTitle}>Admin API Gateway URL</Text>
-          <Input label="URL Gateway" value={value} onChangeText={onChange} autoCapitalize="none" />
-          <Text style={styles.hint}>Ví dụ: http://192.168.1.25:5000/api/v1</Text>
-          <View style={styles.modalActions}>
-            <TouchableOpacity style={styles.secondaryButton} onPress={onClose}>
-              <Text style={styles.secondaryButtonText}>Hủy</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.primaryButtonSmall} onPress={onSave}>
-              <Text style={styles.primaryButtonText}>Lưu</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
+function DetailModal({ visible, title, rows, onClose, onCancel }) {
+  const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setConfirm(false);
+    setError('');
+  }, [visible]);
 
-function DetailModal({ visible, title, rows, onClose }) {
+  const cancel = async () => {
+    if (saving) return;
+    if (!confirm) {
+      setConfirm(true);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onCancel();
+      onClose();
+    } catch (err) {
+      setError(err.status === 409 ? 'Đơn đã được xử lý. Đóng và tải lại danh sách.' : 'Chưa hủy được đơn. Hãy kiểm tra kết nối và thử lại.');
+      setConfirm(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!saving) onClose(); }}>
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
+        <View style={[styles.modalCard, { maxHeight: '92%' }]}>
           <View style={styles.cardHeader}>
             <Text style={styles.sectionTitle}>{title}</Text>
-            <TouchableOpacity style={styles.headerIconButton} onPress={onClose}>
+            <TouchableOpacity style={styles.headerIconButton} disabled={saving} onPress={onClose}>
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
-          <View style={styles.detailRows}>
+          <ScrollView contentContainerStyle={styles.detailRows}>
             {rows.map((row) => (
               <Info key={row.label} label={row.label} value={row.value} />
             ))}
-          </View>
-          <TouchableOpacity style={styles.primaryButton} onPress={onClose}>
-            <Text style={styles.primaryButtonText}>Đóng</Text>
+          </ScrollView>
+          {!!error && <Text accessibilityRole="alert" style={{ color: colors.rose }}>{error}</Text>}
+          {!!onCancel && (
+            <TouchableOpacity style={styles.secondaryButton} onPress={cancel} disabled={saving}>
+              <Text style={[styles.secondaryButtonText, { color: colors.rose }]}>
+                {saving ? 'Đang hủy…' : confirm ? 'Xác nhận hủy đơn' : 'Hủy đơn'}
+              </Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.primaryButton} disabled={saving} onPress={onClose}>
+            <Text style={styles.primaryButtonText}>{confirm ? 'Giữ lại đơn' : 'Đóng'}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1628,7 +1575,7 @@ function MonthSwitch({ label, onPrev, onNext, disableNext }) {
       </TouchableOpacity>
       <Text style={styles.monthLabel}>{label}</Text>
       <TouchableOpacity style={[styles.monthButton, disableNext && styles.monthButtonDisabled]} onPress={onNext} disabled={disableNext}>
-        <ChevronRight size={16} color={disableNext ? '#A6A0BC' : colors.primary} />
+        <ChevronRight size={16} color={disableNext ? '#637692' : colors.primary} />
       </TouchableOpacity>
     </View>
   );
@@ -1662,7 +1609,7 @@ function Input({ label, ...props }) {
   return (
     <View style={styles.inputWrap}>
       <Text style={styles.inputLabel}>{label}</Text>
-      <TextInput {...props} style={styles.input} placeholderTextColor="#94A3B8" />
+      <TextInput {...props} style={styles.input} placeholderTextColor="#64748B" />
     </View>
   );
 }
@@ -1713,7 +1660,7 @@ function ListItem({ title, subtitle, meta, tone, onPress }) {
       </View>
       <View style={styles.listMetaWrap}>
         <Pill text={meta || '-'} tone={tone} />
-        {onPress && <ChevronRight size={15} color="#A6A0BC" />}
+        {onPress && <ChevronRight size={15} color="#637692" />}
       </View>
     </TouchableOpacity>
   );
@@ -1750,7 +1697,7 @@ function ProfileMenu({ icon: Icon, label, onPress, danger }) {
         <Icon size={18} color={danger ? colors.rose : colors.primary} />
       </View>
       <Text style={[styles.profileMenuText, danger && styles.dangerText]}>{label}</Text>
-      <ChevronRight size={18} color={danger ? colors.rose : '#A6A0BC'} />
+      <ChevronRight size={18} color={danger ? colors.rose : '#637692'} />
     </TouchableOpacity>
   );
 }
@@ -1759,7 +1706,7 @@ function TabButton({ icon: Icon, label, active, onPress, badge }) {
   return (
     <TouchableOpacity style={[styles.tabButton, active && styles.tabButtonActive]} onPress={onPress}>
       <View style={{ position: 'relative' }}>
-        <Icon size={19} color={active ? colors.primary : '#A6A0BC'} />
+        <Icon size={21} color={active ? colors.primary : colors.muted} />
         {badge > 0 && (
           <View style={styles.tabBadge}>
             <Text style={styles.tabBadgeText}>{badge > 9 ? '9+' : badge}</Text>
@@ -1783,51 +1730,27 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 104,
-    gap: 14,
-  },
-  loginContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    padding: 22,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 26,
     gap: 16,
-  },
-  brandMark: {
+    width: '100%',
+    maxWidth: 760,
     alignSelf: 'center',
-    width: 76,
-    height: 76,
-    borderRadius: 24,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loginTitle: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  loginSubtitle: {
-    fontSize: 13,
-    color: colors.muted,
-    textAlign: 'center',
-    lineHeight: 18,
   },
   appHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     backgroundColor: colors.card,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   headerIconButton: {
-    width: 38,
-    height: 38,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     backgroundColor: colors.purpleSoft,
     alignItems: 'center',
@@ -1840,21 +1763,21 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     fontSize: 18,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
     letterSpacing: -0.3,
   },
   avatarSmall: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.primary,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.text,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarSmallText: {
     color: '#FFFFFF',
-    fontWeight: '900',
+    fontWeight: '700',
     fontSize: 14,
   },
   pageTitleRow: {
@@ -1862,11 +1785,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+    flexWrap: 'wrap',
   },
   pageTitle: {
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
+    letterSpacing: -0.4,
   },
   subtitle: {
     color: colors.muted,
@@ -1895,28 +1820,29 @@ const styles = StyleSheet.create({
   },
   warningTitle: {
     color: '#92400E',
-    fontWeight: '800',
+    fontWeight: '600',
     fontSize: 12,
   },
   warningText: {
     color: '#B45309',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
+    lineHeight: 18,
   },
   monthSwitch: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.card,
     borderRadius: 12,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     paddingVertical: 4,
     borderWidth: 1,
     borderColor: colors.border,
     gap: 4,
   },
   monthButton: {
-    width: 28,
-    height: 28,
+    width: 38,
+    height: 38,
     borderRadius: 8,
     backgroundColor: colors.purpleSoft,
     alignItems: 'center',
@@ -1927,8 +1853,8 @@ const styles = StyleSheet.create({
   },
   monthLabel: {
     color: colors.text,
-    fontWeight: '800',
-    fontSize: 13,
+    fontWeight: '600',
+    fontSize: 14,
     paddingHorizontal: 4,
   },
   statsGrid: {
@@ -1938,13 +1864,14 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    minWidth: '47%',
+    minWidth: 126,
     backgroundColor: colors.card,
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
     borderColor: colors.border,
     gap: 6,
+    flexBasis: 138,
   },
   statCardFeatured: {
     backgroundColor: colors.primary,
@@ -1959,11 +1886,11 @@ const styles = StyleSheet.create({
   },
   statValue: {
     fontSize: 20,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
   },
   statLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: colors.muted,
   },
@@ -1979,11 +1906,11 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: colors.border,
-    gap: 12,
-    shadowColor: '#B9A8EA',
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    gap: 14,
+    shadowColor: '#102340',
+    shadowOpacity: 0.05,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
   cardHeader: {
@@ -1991,80 +1918,77 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    flexWrap: 'wrap',
   },
   cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 1,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingBottom: 4,
+    gap: 7,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   sectionTitle: {
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.text,
+    flexShrink: 1,
   },
   inputWrap: {
-    gap: 4,
+    gap: 7,
   },
   inputLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text,
   },
   input: {
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#C6D3E4',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 16,
     color: colors.text,
+    minHeight: 48,
+    width: '100%',
   },
   primaryButton: {
     backgroundColor: colors.primary,
-    borderRadius: 12,
+    borderRadius: 11,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  primaryButtonSmall: {
-    backgroundColor: colors.primary,
-    borderRadius: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    alignItems: 'center',
+    minHeight: 48,
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 14,
+    fontWeight: '700',
+    fontSize: 16,
   },
   secondaryButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.purpleSoft,
-    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderRadius: 11,
     paddingVertical: 12,
     gap: 8,
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: '#C6D3E4',
   },
   secondaryButtonText: {
     color: colors.primary,
-    fontWeight: '800',
+    fontWeight: '600',
     fontSize: 14,
-  },
-  hint: {
-    fontSize: 12,
-    color: colors.muted,
-    textAlign: 'center',
   },
   infoRow: {
     paddingVertical: 6,
@@ -2073,7 +1997,7 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.muted,
     textTransform: 'uppercase',
   },
@@ -2087,17 +2011,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 4,
+    paddingVertical: 7,
+    gap: 12,
   },
   rowLeft: {
     color: colors.muted,
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
   },
   rowRight: {
     color: colors.text,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   dangerText: {
     color: colors.rose,
@@ -2107,19 +2035,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   listTitle: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
     color: colors.text,
   },
   listSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
     color: colors.muted,
-    marginTop: 2,
+    marginTop: 4,
+    lineHeight: 18,
   },
   listMetaWrap: {
     flexDirection: 'row',
@@ -2133,13 +2062,13 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
   },
   pill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
     backgroundColor: '#F1F5F9',
   },
   pillPurple: {
-    backgroundColor: '#F3E8FF',
+    backgroundColor: '#EAF2FF',
   },
   pillGreen: {
     backgroundColor: '#DCFCE7',
@@ -2151,12 +2080,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFE4E6',
   },
   pillText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     color: colors.slate,
   },
   pillPurpleText: {
-    color: '#7E22CE',
+    color: '#1749B6',
   },
   pillGreenText: {
     color: '#15803D',
@@ -2181,14 +2110,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     alignItems: 'center',
     borderRadius: 8,
+    minHeight: 42,
+    justifyContent: 'center',
   },
   segmentButtonActive: {
     backgroundColor: colors.primary,
   },
   segmentText: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.muted,
+    textAlign: 'center',
   },
   segmentTextActive: {
     color: '#FFFFFF',
@@ -2213,7 +2145,7 @@ const styles = StyleSheet.create({
   },
   leaveDays: {
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.primary,
     marginTop: 4,
   },
@@ -2228,9 +2160,14 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: colors.primary,
   },
+  formColumn: {
+    flexGrow: 1,
+    flexBasis: 136,
+  },
   twoCols: {
     flexDirection: 'row',
     gap: 10,
+    flexWrap: 'wrap',
   },
   profileCard: {
     backgroundColor: colors.card,
@@ -2252,18 +2189,19 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     color: '#FFFFFF',
-    fontWeight: '900',
+    fontWeight: '700',
     fontSize: 26,
   },
   profileName: {
     fontSize: 20,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
   },
   profileRole: {
     fontSize: 13,
     fontWeight: '700',
     color: colors.muted,
+    textAlign: 'center',
   },
   menuCard: {
     backgroundColor: colors.card,
@@ -2294,61 +2232,63 @@ const styles = StyleSheet.create({
   },
   profileMenuText: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
     color: colors.text,
   },
   bottomNav: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     flexDirection: 'row',
     backgroundColor: colors.card,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    paddingTop: 8,
-    paddingBottom: 20,
-    paddingHorizontal: 8,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingHorizontal: 4,
     shadowColor: '#000',
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.03,
     shadowRadius: 10,
-    elevation: 8,
+    elevation: 3,
+    justifyContent: 'center',
   },
   tabButton: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 4,
+    paddingVertical: 6,
     gap: 4,
+    minHeight: 54,
+    maxWidth: 152,
+    justifyContent: 'center',
+    borderRadius: 12,
   },
   tabButtonActive: {
-    opacity: 1,
+    backgroundColor: colors.purpleSoft,
   },
   tabLabel: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#A6A0BC',
+    fontWeight: '600',
+    color: colors.muted,
+    textAlign: 'center',
   },
   tabLabelActive: {
     color: colors.primary,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   tabBadge: {
     position: 'absolute',
-    top: -4,
-    right: -10,
+    top: -5,
+    right: -13,
     backgroundColor: colors.rose,
     borderRadius: 8,
-    minWidth: 16,
-    height: 16,
+    minWidth: 17,
+    height: 17,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
   tabBadgeText: {
     color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '900',
+    fontSize: 10,
+    fontWeight: '700',
   },
   modalBackdrop: {
     flex: 1,
@@ -2361,12 +2301,9 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 20,
     gap: 14,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    marginTop: 6,
+    width: '100%',
+    maxWidth: 540,
+    alignSelf: 'center',
   },
   detailRows: {
     gap: 6,
@@ -2376,31 +2313,26 @@ const styles = StyleSheet.create({
   homeUserHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.card,
+    backgroundColor: 'transparent',
     borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
+    padding: 0,
+    borderWidth: 0,
     borderColor: colors.border,
-    gap: 12,
-    shadowColor: '#B9A8EA',
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    gap: 10,
   },
   homeUserAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
+    borderWidth: 0,
     borderColor: colors.purpleSoft,
   },
   homeUserAvatarText: {
     color: '#FFFFFF',
-    fontWeight: '900',
+    fontWeight: '700',
     fontSize: 17,
   },
   homeUserInfo: {
@@ -2409,9 +2341,10 @@ const styles = StyleSheet.create({
   },
   homeUserName: {
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
     letterSpacing: -0.2,
+    flexShrink: 1,
   },
   homeCodeBadge: {
     backgroundColor: colors.purpleSoft,
@@ -2422,26 +2355,28 @@ const styles = StyleSheet.create({
   homeCodeBadgeText: {
     color: colors.primaryDark,
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   homeUserRole: {
-    fontSize: 12,
+    fontSize: 13,
     color: colors.muted,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   homeNotificationBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.purpleSoft,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.card,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   homeNotificationBadge: {
     position: 'absolute',
-    top: 4,
-    right: 4,
+    top: -3,
+    right: -3,
     backgroundColor: colors.rose,
     borderRadius: 9,
     minWidth: 17,
@@ -2455,20 +2390,20 @@ const styles = StyleSheet.create({
   homeNotificationBadgeText: {
     color: '#FFFFFF',
     fontSize: 9,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   idCard: {
-    backgroundColor: '#1E1B4B',
+    backgroundColor: '#102B50',
     borderRadius: 18,
-    padding: 16,
-    gap: 12,
-    shadowColor: '#1E1B4B',
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    padding: 14,
+    gap: 14,
+    shadowColor: '#102B50',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 4,
     borderWidth: 1,
-    borderColor: '#312E81',
+    borderColor: '#193E6A',
   },
   idCardHeader: {
     flexDirection: 'row',
@@ -2476,7 +2411,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.12)',
-    paddingBottom: 8,
+    paddingBottom: 11,
+    flexWrap: 'wrap',
+    gap: 6,
   },
   idCardChipRow: {
     flexDirection: 'row',
@@ -2484,29 +2421,29 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   idCardTag: {
-    color: '#FDE047',
+    color: '#B7D6FF',
     fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.8,
+    fontWeight: '700',
+    letterSpacing: 0.25,
   },
   idCardCompany: {
     color: 'rgba(255,255,255,0.85)',
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontWeight: '600',
+    letterSpacing: 0.1,
   },
   idCardBody: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   idCardAvatarWrap: {
-    width: 68,
-    height: 80,
-    borderRadius: 8,
+    width: 54,
+    height: 70,
+    borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.1)',
     overflow: 'hidden',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.3)',
   },
   idCardAvatarImg: {
@@ -2517,44 +2454,43 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#3730A3',
+    backgroundColor: '#214C83',
   },
   idCardAvatarFallbackText: {
     color: '#FFFFFF',
-    fontWeight: '900',
+    fontWeight: '700',
     fontSize: 22,
   },
   idCardInfoWrap: {
     flex: 1,
-    gap: 4,
+    gap: 6,
   },
   idCardField: {
     gap: 1,
   },
   idCardFieldLabel: {
-    color: 'rgba(255,255,255,0.6)',
-    fontSize: 9.5,
-    fontWeight: '700',
-    textTransform: 'uppercase',
+    color: '#C3D6EE',
+    fontSize: 11,
+    fontWeight: '500',
   },
   idCardName: {
     color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '900',
-    letterSpacing: 0.2,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0,
   },
   idCardRow: {
     flexDirection: 'row',
     gap: 6,
   },
   idCardValueCode: {
-    color: '#FDE047',
+    color: '#B7D6FF',
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   idCardValue: {
     color: '#FFFFFF',
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
   },
   idCardQrCol: {
@@ -2570,9 +2506,12 @@ const styles = StyleSheet.create({
   },
   idCardQrCaption: {
     color: 'rgba(255,255,255,0.7)',
-    fontSize: 7.5,
-    fontWeight: '800',
+    fontSize: 10,
+    fontWeight: '600',
     letterSpacing: 0.3,
+    maxWidth: 60,
+    textAlign: 'center',
+    lineHeight: 12,
   },
   idCardFooter: {
     flexDirection: 'row',
@@ -2580,7 +2519,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderTopWidth: 1,
     borderTopColor: 'rgba(255,255,255,0.12)',
-    paddingTop: 8,
+    paddingTop: 10,
+    flexWrap: 'wrap',
+    gap: 6,
   },
   idCardStatusBadge: {
     flexDirection: 'row',
@@ -2594,27 +2535,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#34D399',
   },
   idCardStatusText: {
-    color: '#34D399',
-    fontSize: 10,
-    fontWeight: '800',
+    color: '#78F1BE',
+    fontSize: 11,
+    fontWeight: '600',
   },
   idCardSecurityCode: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 9,
+    color: '#C3D6EE',
+    fontSize: 10,
     fontWeight: '700',
     fontFamily: 'monospace',
   },
   shiftCard: {
     backgroundColor: colors.card,
     borderRadius: 16,
-    padding: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: colors.border,
     gap: 10,
-    shadowColor: '#B9A8EA',
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#102340',
+    shadowOpacity: 0.05,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
     elevation: 2,
   },
   shiftInfoLine: {
@@ -2626,16 +2567,16 @@ const styles = StyleSheet.create({
   shiftInfoBullet: {
     color: colors.primary,
     fontSize: 16,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   shiftInfoLabel: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.text,
   },
   shiftInfoValue: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.primary,
   },
   attendanceStatusBanner: {
@@ -2654,9 +2595,10 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
   },
   attendanceStatusText: {
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 0.2,
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0,
+    lineHeight: 19,
   },
   attendanceCheckOutSub: {
     fontSize: 11,
@@ -2668,50 +2610,53 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   quickAccessTitle: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: colors.muted,
-    letterSpacing: 0.8,
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.slate,
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
   quickAccessGrid: {
     flexDirection: 'row',
     gap: 8,
+    flexWrap: 'wrap',
   },
   quickAccessItem: {
     flex: 1,
-    minHeight: 84,
+    minHeight: 92,
     backgroundColor: colors.card,
     borderRadius: 14,
-    padding: 8,
+    padding: 6,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderWidth: 1,
     borderColor: colors.border,
-    shadowColor: '#B9A8EA',
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#102340',
+    shadowOpacity: 0.05,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
     elevation: 2,
+    minWidth: 66,
+    flexBasis: '22%',
   },
   quickAccessItemAi: {
-    borderColor: '#DDD6FE',
-    backgroundColor: '#FAF5FF',
+    borderColor: '#C5D9FB',
+    backgroundColor: '#EFF5FF',
   },
   quickAccessIconBg: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quickAccessItemLabel: {
-    fontSize: 10.5,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     color: colors.text,
     textAlign: 'center',
-    lineHeight: 14,
+    lineHeight: 16,
   },
 
   // 2. STYLES CHO TAB CHẤM CÔNG (Hình 3.16)
@@ -2724,18 +2669,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   attendanceReportTitle: {
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 14,
+    fontWeight: '700',
     color: colors.text,
     letterSpacing: 0.3,
   },
   attendanceReportStatsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 5,
+    flexWrap: 'wrap',
   },
   attendanceReportStatText: {
-    fontSize: 12,
+    fontSize: 13,
     color: colors.muted,
     fontWeight: '700',
   },
@@ -2755,25 +2701,28 @@ const styles = StyleSheet.create({
   attendanceRowDayText: {
     fontSize: 13,
     color: colors.text,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   attendanceRowTimeText: {
     color: colors.primary,
-    fontWeight: '900',
+    fontWeight: '700',
   },
   disputeActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.rose,
+    backgroundColor: '#FFF1F3',
     borderRadius: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 4,
     gap: 4,
+    minHeight: 40,
+    borderWidth: 1,
+    borderColor: '#FECBD3',
   },
   disputeActionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '900',
+    color: colors.rose,
+    fontSize: 12,
+    fontWeight: '700',
   },
   onTimeBadge: {
     backgroundColor: '#DCFCE7',
@@ -2784,7 +2733,7 @@ const styles = StyleSheet.create({
   onTimeBadgeText: {
     color: '#15803D',
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '700',
   },
 
   // 3. STYLES CHO MÀN HÌNH TRA CỨU BẢNG LƯƠNG (Hình 3.17)
@@ -2797,7 +2746,7 @@ const styles = StyleSheet.create({
   salaryBackButtonText: {
     color: colors.primary,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   payslipContainer: {
     backgroundColor: colors.card,
@@ -2822,7 +2771,7 @@ const styles = StyleSheet.create({
   },
   payslipMainTitle: {
     fontSize: 14,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
     letterSpacing: 0.2,
   },
@@ -2840,7 +2789,7 @@ const styles = StyleSheet.create({
   },
   payslipSectionHeader: {
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.primary,
     letterSpacing: 0.5,
     marginBottom: 2,
@@ -2852,6 +2801,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   payslipLineLabel: {
+    flex: 1,
+    marginRight: 8,
     fontSize: 12.5,
     color: colors.muted,
     fontWeight: '700',
@@ -2859,7 +2810,7 @@ const styles = StyleSheet.create({
   payslipLineValue: {
     fontSize: 12.5,
     color: colors.text,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   payslipSubtotalLine: {
     marginTop: 4,
@@ -2868,13 +2819,15 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   payslipSubtotalLabel: {
+    flex: 1,
+    marginRight: 8,
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.text,
   },
   payslipSubtotalValue: {
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.primary,
   },
   payslipNetBox: {
@@ -2888,31 +2841,15 @@ const styles = StyleSheet.create({
   },
   payslipNetLabel: {
     fontSize: 11.5,
-    fontWeight: '900',
-    color: '#3730A3',
+    fontWeight: '700',
+    color: '#214C83',
     letterSpacing: 0.5,
   },
   payslipNetValue: {
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: '700',
     color: colors.primary,
   },
-  payslipDownloadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
-    borderRadius: 12,
-    paddingVertical: 12,
-    gap: 8,
-  },
-  payslipDownloadBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 12,
-    letterSpacing: 0.3,
-  },
-
   // 4. STYLES CHO TAB YÊU CẦU & KHIẾU NẠI
   subTabWrap: {
     flexDirection: 'row',
@@ -2928,14 +2865,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     alignItems: 'center',
     borderRadius: 10,
+    minHeight: 42,
+    justifyContent: 'center',
   },
   subTabButtonActive: {
     backgroundColor: colors.primary,
   },
   subTabText: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.muted,
+    textAlign: 'center',
   },
   subTabTextActive: {
     color: '#FFFFFF',
@@ -2958,7 +2898,7 @@ const styles = StyleSheet.create({
   grievanceCreateBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '700',
   },
 
   // 5. STYLES CHO TAB TIN NHẮN
@@ -2970,11 +2910,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     gap: 4,
+    minHeight: 44,
   },
   newChatBtnText: {
     color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '900',
+    fontSize: 14,
+    fontWeight: '700',
   },
   conversationItem: {
     flexDirection: 'row',
@@ -2997,7 +2938,7 @@ const styles = StyleSheet.create({
   },
   conversationTitle: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.text,
   },
   conversationTime: {
@@ -3021,6 +2962,6 @@ const styles = StyleSheet.create({
   conversationBadgeText: {
     color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: '900',
+    fontWeight: '700',
   },
 });

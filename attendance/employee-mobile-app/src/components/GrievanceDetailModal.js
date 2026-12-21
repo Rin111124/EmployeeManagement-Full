@@ -147,7 +147,7 @@ export default function GrievanceDetailModal({ visible, item, onClose, onAddComm
                   value={commentText}
                   onChangeText={setCommentText}
                   placeholder="Nhập nội dung phản hồi..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
                 <TouchableOpacity
                   style={[styles.replyBtn, (!commentText.trim() || sending) && styles.replyBtnDisabled]}
@@ -189,8 +189,8 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     backgroundColor: colors.card,
-    borderRadius: 22,
-    padding: 20,
+    borderRadius: 18,
+    padding: 16,
     width: '100%',
   },
   modalCardCenter: {
@@ -206,11 +206,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 12,
+    gap: 8,
   },
   title: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
     color: colors.text,
+    flexShrink: 1,
   },
   subtitle: {
     fontSize: 12,
@@ -219,6 +221,12 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     padding: 6,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 12,
   },
   closeText: {
     fontSize: 16,

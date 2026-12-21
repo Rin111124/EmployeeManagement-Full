@@ -34,6 +34,9 @@ import {
 import { colors } from '../theme';
 
 const QUICK_SUGGESTIONS = [
+  { label: 'Tổng hợp công, phép và tăng ca của tôi tháng này', icon: CalendarCheck },
+  { label: 'Tôi cần xử lý gì tháng này?', icon: FileCheck },
+  { label: 'So sánh công, phép và tăng ca của tôi tháng này với tháng trước', icon: Clock },
   { label: 'Hôm nay tôi đã chấm công chưa?', icon: CalendarCheck },
   { label: 'Tháng này tôi đi muộn mấy lần?', icon: Clock },
   { label: 'Top nhân viên xuất sắc tháng này', icon: Sparkles },
@@ -54,6 +57,7 @@ export default function AiAssistantModal({
   onClose,
   api,
   employeeName = '',
+  onSubmitted,
 }) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -62,11 +66,12 @@ export default function AiAssistantModal({
   const defaultGreeting = {
     id: 'intro',
     role: 'assistant',
-    text: `Dạ em chào ${employeeName ? `anh/chị ${employeeName}` : 'anh/chị'}! 👋\n\nEm là **Trợ lý AI Nhân sự nội bộ**, thế hệ mới với tư duy giao tiếp và giải thích tự nhiên như ChatGPT & Gemini.\n\nEm hỗ trợ tra cứu và thao tác nhanh:\n• ⏰ **Chấm công & Ca làm:** Giờ check-in/out hôm nay, phân ca tuần, số lần đi muộn\n• 🏖️ **Nghỉ phép & Tăng ca:** Ngày phép còn lại, đăng ký OT, soạn đơn 1 chạm\n• 💵 **Lương & Hợp đồng:** Phiếu lương cá nhân, chi tiết khấu trừ và phụ cấp\n• 📖 **Quy định công ty:** Tra cứu quy chế kèm trích dẫn văn bản chính thức\n• 💻 **Thiết bị:** Danh sách tài sản công ty đã bàn giao\n\nAnh/chị cần em hỗ trợ tra cứu thông tin gì hôm nay ạ? ✨`,
-    provider: 'Ollama Local (qwen2.5:3b)',
+    text: `Xin chào${employeeName ? ' ' + employeeName : ''}! Mình là **trợ lý nhân sự HRMS**.\n\nBạn có thể tổng hợp công, phép và tăng ca, xem phiếu lương hoặc hỏi về quy định. Mình có thể soạn đơn qua nhiều tin nhắn và chỉ gửi sau khi bạn xác nhận.`,
+    provider: 'HRMS',
     time: formatMessageTime(),
   };
 
+  const sessionId = useRef('employee-' + Date.now());
   const [messages, setMessages] = useState([defaultGreeting]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -94,7 +99,7 @@ export default function AiAssistantModal({
 
   const handleSend = async (questionToSend) => {
     const q = (typeof questionToSend === 'string' ? questionToSend : inputText).trim();
-    if (!q || loading) return;
+    if (!q || loading || messages.some(m => m.actionSubmitting)) return;
 
     const userMsg = {
       id: `u-${Date.now()}`,
@@ -106,9 +111,10 @@ export default function AiAssistantModal({
     const recentHistory = messages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-6)
-      .map((m) => ({ role: m.role, content: m.text }));
+      .map((m) => ({ role: m.role, content: String(m.text || '').slice(0, 480) }));
 
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev.map(m => m.actionDraft && !m.actionConfirmed
+      ? { ...m, actionDraft: undefined } : m), userMsg]);
     setInputText('');
     setLoading(true);
 
@@ -117,7 +123,7 @@ export default function AiAssistantModal({
     }, 100);
 
     try {
-      const response = await api.askChatbot(q, recentHistory);
+      const response = await api.askChatbot(q, recentHistory, sessionId.current);
       const resData = response?.data || response || {};
       const payload = resData.data || {};
       const answerText = resData.answer || 'Dạ hệ thống đã nhận được câu hỏi nhưng chưa có phản hồi.';
@@ -129,6 +135,7 @@ export default function AiAssistantModal({
         text: answerText,
         provider: formatMobileProvider(rawProvider),
         citations: payload.citations,
+        suggestions: payload.suggestions,
         actionDraft: payload.actionDraft,
         time: formatMessageTime(),
       };
@@ -169,11 +176,12 @@ export default function AiAssistantModal({
         role: 'assistant',
         text:
           res?.message ||
-          '🎉 **Yêu cầu của bạn đã được gửi thành công lên hệ thống với trạng thái Chờ duyệt!** Quản lý và phòng Nhân sự sẽ nhận được thông báo để xử lý theo quy định.',
+          'Đã gửi yêu cầu.',
         provider: 'CSDL nội bộ',
         time: formatMessageTime(),
       };
       setMessages((prev) => [...prev, confirmNotice]);
+      onSubmitted?.();
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, actionSubmitting: false } : m))
@@ -191,6 +199,8 @@ export default function AiAssistantModal({
   };
 
   const handleReset = () => {
+    if (loading || messages.some(m => m.actionSubmitting)) return;
+    sessionId.current = 'employee-' + Date.now();
     setMessages([
       {
         ...defaultGreeting,
@@ -308,6 +318,13 @@ export default function AiAssistantModal({
             </View>
           )}
 
+          {item === messages[messages.length - 1] && item.suggestions?.map(suggestion => (
+            <TouchableOpacity key={suggestion} disabled={loading} onPress={() => handleSend(suggestion)}
+              style={{ paddingVertical: 10, marginTop: 6 }}>
+              <Text style={{ color: colors.primary, fontWeight: '700' }}>{suggestion}</Text>
+            </TouchableOpacity>
+          ))}
+
           {/* Action Draft Card */}
           {item.actionDraft && (
             <View style={styles.actionCard}>
@@ -345,9 +362,19 @@ export default function AiAssistantModal({
               </View>
 
               {!item.actionConfirmed && (
+                <View style={{ flexDirection: 'row', gap: 22, marginVertical: 10 }}>
+                  <TouchableOpacity disabled={loading || item.actionSubmitting} onPress={() => setInputText('Đổi sang ')}>
+                    <Text>Chỉnh sửa</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={loading || item.actionSubmitting} onPress={() => handleSend('Hủy bản nháp')}>
+                    <Text style={{ color: '#B42318' }}>Hủy bản nháp</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {!item.actionConfirmed && (
                 <TouchableOpacity
                   style={styles.confirmActionButton}
-                  disabled={item.actionSubmitting}
+                  disabled={loading || item.actionSubmitting}
                   onPress={() => handleConfirmAction(item.id, item.actionDraft.confirmation_token)}
                 >
                   {item.actionSubmitting ? (
@@ -411,7 +438,7 @@ export default function AiAssistantModal({
                   <Text style={styles.onlineText}>ChatGPT / Gemini Style</Text>
                 </View>
               </View>
-              <Text style={styles.subtitleText}>100% Căn cứ CSDL MongoDB • Zero-Trust</Text>
+              <Text style={styles.subtitleText}>Tra cứu công, phép, tăng ca và soạn đơn</Text>
             </View>
           </View>
           <View style={styles.headerActions}>
@@ -541,27 +568,28 @@ const styles = StyleSheet.create({
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
+    flexWrap: 'wrap',
   },
   titleText: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
     color: colors.text,
   },
   onlinePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ECFDF5',
+    backgroundColor: colors.purpleSoft,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: colors.border,
     paddingHorizontal: 6,
     paddingVertical: 1.5,
     borderRadius: 8,
   },
   onlineText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#065F46',
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.primaryDark,
   },
   subtitleText: {
     fontSize: 11,
@@ -599,10 +627,11 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 14,
+    borderRadius: 12,
+    minHeight: 38,
   },
   suggestionText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: colors.primary,
   },
@@ -677,8 +706,8 @@ const styles = StyleSheet.create({
     color: colors.primary,
   },
   bubbleText: {
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 15,
+    lineHeight: 23,
   },
   bubbleTextBot: {
     color: '#1E293B',
@@ -691,7 +720,7 @@ const styles = StyleSheet.create({
   },
   headerLineText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     marginTop: 4,
     marginBottom: 2,
   },
@@ -731,7 +760,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   citationContent: {
-    fontSize: 10,
+    fontSize: 12,
     color: colors.muted,
     fontStyle: 'italic',
     marginTop: 2,
@@ -741,9 +770,9 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    backgroundColor: '#F5F3FF',
+    backgroundColor: '#F3F7FF',
     borderWidth: 1,
-    borderColor: '#DDD6FE',
+    borderColor: '#C5D9FB',
     borderRadius: 10,
     padding: 10,
   },
@@ -791,7 +820,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: 4,
     borderTopWidth: 1,
-    borderTopColor: '#EDE9FE',
+    borderTopColor: '#EAF2FF',
     marginBottom: 8,
   },
   actionMetaText: {
@@ -810,6 +839,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 2,
     elevation: 2,
+    minHeight: 44,
   },
   confirmActionBtnText: {
     fontSize: 12,
@@ -852,7 +882,7 @@ const styles = StyleSheet.create({
     color: colors.muted,
   },
   timeTextUser: {
-    color: '#E0E7FF',
+    color: '#DFECFF',
   },
   loadingRow: {
     flexDirection: 'row',
@@ -883,20 +913,22 @@ const styles = StyleSheet.create({
   },
   textInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 46,
     maxHeight: 100,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderRadius: 15,
     paddingHorizontal: 14,
     paddingTop: 9,
     paddingBottom: 9,
-    fontSize: 14,
+    fontSize: 15,
     color: colors.text,
+    borderColor: '#C6D3E4',
+    borderWidth: 1,
   },
   sendButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',

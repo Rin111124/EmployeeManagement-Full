@@ -8,22 +8,13 @@ import {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   useWindowDimensions,
 } from 'react-native';
 import { colors } from '../theme';
 
-function formatDateInput(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (isNaN(date.getTime())) return String(value).slice(0, 10);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+import { vietnamDay, vietnamClock, disputeTimes } from '../utils/disputeTimes.mjs';
 
 const DISPUTE_TYPES = [
   { key: 'wrong_time', label: 'Sai giờ' },
@@ -40,77 +31,58 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
 
   const [workDate, setWorkDate] = useState('');
   const [disputeType, setDisputeType] = useState('wrong_time');
-  const [checkInTime, setCheckInTime] = useState('08:00');
-  const [checkOutTime, setCheckOutTime] = useState('17:00');
+  const [nextDay, setNextDay] = useState(false);
+  const [checkInTime, setCheckInTime] = useState('');
+  const [checkOutTime, setCheckOutTime] = useState('');
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    if (initialAttendance?.work_date) {
-      setWorkDate(formatDateInput(initialAttendance.work_date));
-    } else {
-      setWorkDate(formatDateInput(new Date()));
-    }
-
-    if (initialAttendance?.check_in) {
-      const ci = new Date(initialAttendance.check_in);
-      setCheckInTime(`${String(ci.getHours()).padStart(2, '0')}:${String(ci.getMinutes()).padStart(2, '0')}`);
-    } else {
-      setCheckInTime('08:00');
-    }
-
-    if (initialAttendance?.check_out) {
-      const co = new Date(initialAttendance.check_out);
-      setCheckOutTime(`${String(co.getHours()).padStart(2, '0')}:${String(co.getMinutes()).padStart(2, '0')}`);
-    } else {
-      setCheckOutTime('17:00');
-    }
-
+    if (!visible) return;
+    const day = vietnamDay(initialAttendance?.work_date || new Date());
+    setWorkDate(day);
+    setCheckInTime(vietnamClock(initialAttendance?.check_in));
+    setCheckOutTime(vietnamClock(initialAttendance?.check_out));
+    setNextDay(Boolean(initialAttendance?.check_out && vietnamDay(initialAttendance.check_out) > day));
+    setDisputeType(initialAttendance?.check_in && !initialAttendance.check_out ? 'missing_check_out' : 'wrong_time');
+    setError('');
     setReason('');
     setEvidence('');
   }, [initialAttendance, visible]);
 
   const handleSave = async () => {
     if (!workDate) {
-      Alert.alert('Thiếu ngày', 'Vui lòng nhập ngày cần báo sai công.');
+      setError('Vui lòng nhập ngày cần báo sai công.');
       return;
     }
     if (!reason.trim()) {
-      Alert.alert('Thiếu lý do', 'Vui lòng nhập lý do giải trình báo sai công.');
+      setError('Vui lòng nhập lý do giải trình báo sai công.');
       return;
     }
 
-    let proposedIn = null;
-    let proposedOut = null;
-    if (checkInTime) {
-      proposedIn = new Date(`${workDate}T${checkInTime}:00`).toISOString();
-    }
-    if (checkOutTime) {
-      proposedOut = new Date(`${workDate}T${checkOutTime}:00`).toISOString();
-    }
-
+    if (saving) return;
+    setError('');
     setSaving(true);
     try {
+      const times = disputeTimes({ workDate, checkInTime, checkOutTime, nextDay, original: initialAttendance });
       await onSave({
-        attendance_id: initialAttendance?._id || null,
-        work_date: workDate,
+        ...times,
         dispute_type: disputeType,
-        proposed_check_in: proposedIn,
-        proposed_check_out: proposedOut,
         reason: reason.trim(),
         evidence: evidence.trim(),
       });
       onClose();
     } catch (err) {
-      Alert.alert('Lỗi gửi báo sai công', err.message || 'Không thể gửi báo sai công');
+      setError(err.status === 409 ? 'Đã có đơn đang chờ duyệt cho ngày này.' : err.message || 'Không thể gửi báo sai công');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!saving) onClose(); }}>
       <View style={[styles.modalBackdrop, isTabletOrWeb && styles.modalBackdropCenter]}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -119,7 +91,7 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
           <View style={[styles.modalCard, isTabletOrWeb && styles.modalCardCenter, { maxHeight: height * 0.88 }]}>
             <View style={styles.header}>
               <Text style={styles.title}>Báo sai dữ liệu chấm công</Text>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <TouchableOpacity onPress={onClose} disabled={saving} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                 <Text style={styles.closeText}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -137,7 +109,7 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                   value={workDate}
                   onChangeText={setWorkDate}
                   placeholder="2026-11-05"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
               </View>
 
@@ -158,6 +130,7 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                 </ScrollView>
               </View>
 
+              <Text style={styles.label}>Nhập theo giờ Việt Nam (UTC+7)</Text>
               <View style={[styles.twoCols, isSmallScreen && styles.twoColsStack]}>
                 <View style={[styles.inputWrap, { flex: 1 }]}>
                   <Text style={styles.label}>Giờ vào đúng (HH:mm)</Text>
@@ -166,7 +139,7 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                     value={checkInTime}
                     onChangeText={setCheckInTime}
                     placeholder="08:00"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
                 <View style={[styles.inputWrap, { flex: 1 }]}>
@@ -176,11 +149,23 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                     value={checkOutTime}
                     onChangeText={setCheckOutTime}
                     placeholder="17:00"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                   />
                 </View>
               </View>
 
+              <View style={styles.inputWrap}>
+                <Text style={styles.label}>Ngày ra ca</Text>
+                <View style={styles.typeScroll}>
+                  {['Cùng ngày', 'Ngày hôm sau'].map((label, index) => (
+                    <TouchableOpacity key={label} accessibilityRole="radio" accessibilityState={{ checked: nextDay === Boolean(index) }}
+                      onPress={() => setNextDay(Boolean(index))}
+                      style={[styles.typeChip, nextDay === Boolean(index) && styles.typeChipActive]}>
+                      <Text style={[styles.typeChipText, nextDay === Boolean(index) && styles.typeChipTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
               <View style={styles.inputWrap}>
                 <Text style={styles.label}>Lý do giải trình *</Text>
                 <TextInput
@@ -189,7 +174,7 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                   onChangeText={setReason}
                   multiline
                   placeholder="Giải trình nguyên nhân sai lệch công..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
               </View>
 
@@ -200,11 +185,12 @@ export default function AttendanceDisputeModal({ visible, initialAttendance, onC
                   value={evidence}
                   onChangeText={setEvidence}
                   placeholder="Ví dụ: Có tổ trưởng ca A xác nhận..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                 />
               </View>
             </ScrollView>
 
+            {!!error && <Text accessibilityRole="alert" style={{ color: '#B91C1C' }}>{error}</Text>}
             <View style={styles.actions}>
               <TouchableOpacity style={styles.secondaryBtn} onPress={onClose} disabled={saving}>
                 <Text style={styles.secondaryBtnText}>Hủy</Text>
@@ -240,8 +226,8 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     backgroundColor: colors.card,
-    borderRadius: 22,
-    padding: 20,
+    borderRadius: 18,
+    padding: 16,
     width: '100%',
   },
   modalCardCenter: {
@@ -257,14 +243,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 14,
+    gap: 8,
   },
   title: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
     color: colors.text,
+    flexShrink: 1,
   },
   closeBtn: {
     padding: 6,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 12,
   },
   closeText: {
     fontSize: 16,
@@ -279,9 +273,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   typeChip: {
-    paddingVertical: 7,
+    paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 16,
+    borderRadius: 10,
     backgroundColor: colors.purpleSoft,
     borderWidth: 1,
     borderColor: 'transparent',
@@ -302,29 +296,32 @@ const styles = StyleSheet.create({
   twoCols: {
     flexDirection: 'row',
     gap: 10,
+    alignItems: 'flex-end',
   },
   twoColsStack: {
     flexDirection: 'column',
     gap: 0,
+    alignItems: 'stretch',
   },
   inputWrap: {
     marginBottom: 12,
   },
   label: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 5,
+    color: colors.text,
+    marginBottom: 7,
   },
   input: {
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
+    borderColor: '#C6D3E4',
+    borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 15,
     color: colors.text,
     backgroundColor: colors.surface,
+    minHeight: 46,
   },
   actions: {
     flexDirection: 'row',
@@ -333,8 +330,8 @@ const styles = StyleSheet.create({
   },
   secondaryBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 46,
+    borderRadius: 10,
     backgroundColor: colors.purpleSoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -342,11 +339,12 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     color: colors.primary,
     fontWeight: '700',
+    textAlign: 'center',
   },
   primaryBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 46,
+    borderRadius: 10,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -354,5 +352,6 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
+    textAlign: 'center',
   },
 });

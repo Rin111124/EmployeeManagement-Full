@@ -4,11 +4,13 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start --port 8085",
-    "android": "expo start --android --port 8085",
+    "start": "expo start --go --lan --port 8085",
+    "expo:go": "expo start --go --lan --port 8085",
+    "metro": "expo start --go --lan --port 8085",
+    "android": "expo start --go --lan --port 8085",
     "ios": "expo start --ios --port 8085",
     "web": "expo start --web --port 8085",
-    "metro": "expo start --port 8085",
+    "test": "node --test tests/*.test.mjs",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
   },
