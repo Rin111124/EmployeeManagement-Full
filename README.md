@@ -32,7 +32,7 @@
 
 **EmployeeManagement** is not just another CRUD human resource tool; it is a full-scale, distributed production platform designed to bridge physical workplace terminals with enterprise-grade cloud management.
 
-Built to address network instability, the platform provides biometric check-ins on Android edge kiosks with retryable event delivery via a transactional outbox, alongside a Vietnamese payroll calculation engine.
+Built to address network instability, the platform provides biometric check-ins on Android edge kiosks with retryable event delivery via an outbox with recovery for interrupted writes, alongside a Vietnamese payroll calculation engine.
 
 ---
 
@@ -222,13 +222,28 @@ The production Compose stack exposes only Nginx on ports 80/443. MongoDB, admin 
    python main.py
    ```
 
-4. **Launch all Node & Expo services concurrently:**
-   ```bash
-   # From root directory:
-   npm run dev:all
-   ```
+   For an optional local check, see [Camera and liveness tests](attendance/ai-service/CAMERA_CHECK.md). The model check keeps the camera off by default.
+
+4. **Start the services and open Expo Go on a phone**
+
+   Run `npm run dev:services` at the repository root. Connect the phone to the same Wi-Fi and run the app in a separate terminal. Scan the QR code with Expo Go.
+
+   | App | Command | Metro port |
+   | --- | --- | --- |
+   | Kiosk | `npm run dev:kiosk` | 8082 |
+   | Employee | `npm run dev:employee-mobile` | 8085 |
+
+   `npm run dev:expo` starts both apps together. `npm run dev:all:expo` also starts the services. If the terminal hides QR codes, open `exp://<computer-LAN-IP>:8082` or `exp://<computer-LAN-IP>:8085` in Expo Go.
 
 ---
+
+## Upgrading existing installations
+
+- Deploy the admin API and attendance service together. The directory endpoint verifies a timestamped signature and reads encrypted embeddings. Both services need matching `SYNC_SECRET`, encryption key versions and synchronized clocks.
+- Admin and HR manage payroll. A Manager without either role may access their own payslips. Recalculate drafts after attendance review and check the results before finalizing. Finalized periods remain locked.
+- The 2026 salary calculation uses the resident tax schedule for the payroll month, with insurance region 1 by default. Set `time_config.insurance_region` to 1, 2, 3 or 4 for the workplace. Review exempt allowances, dependents and actual payment dates with payroll staff. The engine credits approved `Annual` leave and uses eight hours where a shift has no standard hours.
+- Run `npm --prefix packages/backend run db:redact-payroll` to count historical payroll documents containing plain account numbers. After verifying the target database and a secured backup, `npm --prefix packages/backend run db:redact-payroll -- --apply` removes only that field. Review exported files and historical archives separately.
+- New CLI backups store BSON documents and index definitions. Restore to an isolated database first and verify application queries. A legacy JSON archive cannot reconstruct lost field types by itself. Restore stages all collections before replacing the targets one at a time and requires space for the staged copy.
 
 ## 🧪 Testing & Quality Assurance
 
@@ -237,6 +252,10 @@ The codebase enforces strict quality gates with over **176+ automated tests**:
 ```bash
 # Run all unit & integration tests
 npm run test:all
+
+# Run the isolated HRMS HTTP load and recovery drill
+npm run test:load-recovery
+npm run test:recovery
 
 # Typecheck and lint all TypeScript & Expo workspaces
 npm run lint:all
@@ -253,8 +272,8 @@ bash scripts/check-env-separation.sh
 - **Attendance Service (`node --test`)**: 45 passing tests (Chaos recovery, Event Idempotency, Outbox DLQ retry, Face Matching, AI Attestation, Device Lifecycle).
 - **Kiosk Terminal App (`node --test` & `tsc`)**: 12 passing tests (Offline Queue, Face Enrollment, Attestation, Token auto-recovery, Flush idempotency; `tsc` 0 errors).
 - **AI Service (`python -m unittest`)**: 13 passing tests (InsightFace matching, PAD liveness heuristic, anti-spoof checks, /health diagnostics).
-- **ISO/IEC 25010 Contracts & Security (`node --test`)**: 8 contract tests passing, encrypted backup/restore drill (RTO 60ms).
-- **Performance Benchmark**: p95 vector matching < 1ms, outbox throughput 3,300+ events/sec.
+- **Recovery** checks encrypted archives, data types and indexes, including failed restores.
+- **Performance** uses an [isolated HTTP load and recovery drill](scripts/benchmark/README.md). The separate `test:benchmark` command measures synthetic vector and queue operations in memory.
 - **Admin Frontend**: 0 TypeScript compilation errors (`tsc --noEmit`), Playwright E2E ready.
 - **Code Quality**: 0 ESLint warnings (`npm run lint:all`).
 

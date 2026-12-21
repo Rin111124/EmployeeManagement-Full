@@ -26,6 +26,10 @@ jobs:
       - run: npm run test:coverage
       - name: Backup archive tests
         run: npm run test:backup
+      - name: HRMS HTTP load and isolated recovery smoke test
+        working-directory: .
+        run: npm run test:load-recovery -- --smoke
+        timeout-minutes: 5
       - name: Upload coverage report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -51,13 +55,23 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: attendance/attendance-service/package-lock.json
+          cache-dependency-path: |
+            attendance/attendance-service/package-lock.json
+            packages/backend/package-lock.json
       - run: npm ci
       - run: npm test
         env:
           NODE_ENV: test
           SYNC_SECRET: ci-sync-secret-value-at-least-32-characters
           ADMIN_URL: http://localhost:5000/api/v1
+      - name: Install HRMS dependencies for attendance sync
+        working-directory: packages/backend
+        run: npm ci
+      - name: API contracts and kiosk to payslip integration
+        working-directory: .
+        run: |
+          npm run test:contracts
+          npm run test:attendance-sync
 
   frontend:
     name: Admin frontend typecheck + build
@@ -74,6 +88,7 @@ jobs:
           cache-dependency-path: packages/frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm run lint:eslint -- --max-warnings 0
       - run: npm run build
 
   mobile:
@@ -94,6 +109,23 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  employee-mobile:
+    name: Employee Expo app tests and typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: attendance/employee-mobile-app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: attendance/employee-mobile-app/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   ai-service:
     name: AI service tests & edge cases
     runs-on: ubuntu-latest
@@ -109,7 +141,7 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements.txt
       - run: python -m py_compile main.py
-      - run: python -m unittest test_ai_service.py
+      - run: python -m unittest test_ai_service.py test_camera_check.py
 
   e2e:
     name: Playwright E2E tests
