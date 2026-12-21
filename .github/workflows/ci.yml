@@ -211,11 +211,11 @@ jobs:
       # Trước đây exit-code: '0' chỉ báo cáo nhưng không fail CI — đây là lỗi nghiêm trọng.
       # Ngoại lệ có owner và deadline cần ghi vào .trivyignore (xem docs/security/trivy-exceptions.md)
       - name: Run Trivy vulnerability & secret scanner (BLOCKING)
-        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
-          security-checks: 'vuln,secret'
+          scanners: 'vuln,secret'
           severity: 'CRITICAL,HIGH'
           exit-code: '1'
           ignore-unfixed: true
@@ -224,7 +224,7 @@ jobs:
 
       - name: Generate SBOM (SPDX JSON format)
         if: always() # Luôn tạo SBOM kể cả khi scan trên fail
-        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
