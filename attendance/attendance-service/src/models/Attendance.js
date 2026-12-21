@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 
 const attendanceSchema = new mongoose.Schema({
+    sync_event_id: { type: String, index: true, sparse: true },
+    scan_keys: { type: [String], default: undefined, unique: true, sparse: true },
+    method: { type: String, default: 'face' },
     employee_id: {
         type: String,
         required: true,
@@ -19,6 +22,8 @@ const attendanceSchema = new mongoose.Schema({
         type: Date,
         default: Date.now
     },
+    // A missed exit can be retired without inventing a checkout time.
+    pairing_closed: { type: Boolean, default: false },
     check_out: {
         type: Date
     },
@@ -61,6 +66,11 @@ const attendanceSchema = new mongoose.Schema({
     }
 }, {
     timestamps: true
+});
+
+attendanceSchema.index({ employee_id: 1 }, {
+    name: 'one_active_scan_per_employee', unique: true,
+    partialFilterExpression: { check_out: null, pairing_closed: false },
 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

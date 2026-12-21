@@ -84,6 +84,24 @@ test('Outbox: processOutboxBatch marks event completed on successful transmissio
     }
 });
 
+
+test('Outbox: recover an interrupted scan and tolerate a crash after enqueue', async () => {
+    const Attendance = require('../src/models/Attendance');
+    const { recoverPendingScans } = require('../src/services/outbox.service');
+    const key = require('node:crypto').randomUUID();
+    const row = await Attendance.create({
+        employee_id: 'EMP-RECOVERY', device_id: 'KIOSK-RECOVERY',
+        check_in: new Date(), sync_event_id: key, review_status: 'pending', is_offline: true,
+    });
+    await recoverPendingScans();
+    assert.equal((await Attendance.findById(row._id)).sync_event_id, undefined);
+    await Attendance.updateOne({ _id: row._id }, { $set: { sync_event_id: key } });
+    await recoverPendingScans();
+    assert.equal(await AttendanceOutbox.countDocuments({ event_id: key }), 1);
+    const event = await AttendanceOutbox.findOne({ event_id: key });
+    assert.equal(event.payload.is_offline, true);
+    assert.equal(event.payload.review_status, 'pending');
+});
 test('Outbox: retry with exponential backoff on failure and transitions to dead_letter', async () => {
     const originalPost = axios.post;
 
@@ -276,3 +294,85 @@ test('Outbox: sensitive response data is sanitized in last_error and error_detai
     }
 });
 
+test('Outbox keeps a 200 response without a positive HRMS receipt retryable', async t => {
+    const original = axios.post;
+    t.after(() => { axios.post = original; });
+    const event = await enqueueAttendanceEvent({ employee_id: 'EMP-ACK', check_in: new Date() });
+    axios.post = async () => ({ status: 200, data: { success: false } });
+    assert.deepEqual(await processOutboxBatch(), { processed: 0, errors: 1 });
+    const failed = await AttendanceOutbox.findById(event._id);
+    assert.equal(failed.status, 'failed');
+    failed.next_retry_at = new Date(0);
+    await failed.save();
+    axios.post = async (_, body) => {
+        assert.equal(body.event_id, event.event_id);
+        return { status: 200, data: { success: true, idempotent: true } };
+    };
+    assert.equal((await processOutboxBatch()).processed, 1);
+});
+
+test('HTTP 429 pauses the queue without spending delivery retries and preserves event identity', async t => {
+    const event = await enqueueAttendanceEvent({ employee_id: 'EMP-THROTTLED', check_in: new Date() });
+    await AttendanceOutbox.updateOne({ _id: event._id }, { retry_count: 4, next_retry_at: new Date(0) });
+    await enqueueAttendanceEvent({ employee_id: 'EMP-WAITING', check_in: new Date() });
+    const sent = [];
+    t.mock.method(axios, 'post', async (_, body) => {
+        sent.push(body.event_id);
+        if (sent.length === 1) throw Object.assign(new Error('Busy'), {
+            response: { status: 429, headers: { 'retry-after': '23' } },
+        });
+        return { status: 200, data: { success: true } };
+    });
+    const now = Date.now();
+    assert.deepEqual(await processOutboxBatch(), { processed: 0, errors: 1 });
+    const waiting = await AttendanceOutbox.findById(event._id);
+    assert.equal(waiting.status, 'failed');
+    assert.equal(waiting.retry_count, 4);
+    assert.ok(+waiting.next_retry_at >= now + 23000 && +waiting.next_retry_at < Date.now() + 24000);
+    await enqueueAttendanceEvent({ employee_id: 'EMP-NEW', check_in: new Date() });
+    assert.deepEqual(await processOutboxBatch(), { processed: 0, errors: 0 });
+    assert.deepEqual(sent, [event.event_id]);
+    await AttendanceOutbox.updateOne({ _id: event._id }, { next_retry_at: new Date(0) });
+    assert.deepEqual(await processOutboxBatch(), { processed: 3, errors: 0 });
+    assert.equal(sent[1], event.event_id);
+    const completed = await AttendanceOutbox.findById(event._id);
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.error_details, null);
+    assert.equal(completed.rate_limited, undefined);
+});
+
+test('Repeated 429 respects HTTP dates and uses a safe delay for absent or malformed Retry-After', async t => {
+    const event = await enqueueAttendanceEvent({ employee_id: 'EMP-REPEAT', check_in: new Date() });
+    const date = new Date(Date.now() + 120000).toUTCString();
+    const values = [date, undefined, 'bad', '-2', '0', '9999999'];
+    t.mock.method(axios, 'post', async () => {
+        throw Object.assign(new Error('Busy'), { response: { status: 429, headers: { 'Retry-After': values.shift() } } });
+    });
+    for (const seconds of [null, 60, 60, 60, 1, 3600]) {
+        await AttendanceOutbox.updateOne({ _id: event._id }, { next_retry_at: new Date(0) });
+        const start = Date.now();
+        assert.equal((await processOutboxBatch()).errors, 1);
+        const saved = await AttendanceOutbox.findById(event._id);
+        const due = +saved.next_retry_at;
+        assert.ok(due >= (seconds ? start + seconds * 1000 : Date.parse(date)));
+        assert.ok(due < (seconds ? Date.now() + seconds * 1000 : Date.parse(date)) + 1000);
+        assert.equal(saved.status, 'failed');
+        assert.equal(saved.retry_count, 0);
+    }
+});
+
+test('A delivery conflicting with a human decision goes to reconciliation immediately', async t => {
+    const original = axios.post;
+    t.after(() => { axios.post = original; });
+    const event = await enqueueAttendanceEvent({ employee_id: 'EMP-CONFLICT', check_in: new Date() });
+    axios.post = async () => {
+        throw Object.assign(new Error('Review conflict'), {
+            response: { status: 409, data: { details: { code: 'REVIEWED_ATTENDANCE_CONFLICT' } } },
+        });
+    };
+    assert.equal((await processOutboxBatch()).errors, 1);
+    const failed = await AttendanceOutbox.findById(event._id);
+    assert.equal(failed.status, 'dead_letter');
+    assert.equal(failed.event_id, event.event_id);
+    assert.match(failed.reconciliation_reason, /reviewed attendance/);
+});

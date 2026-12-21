@@ -18,6 +18,13 @@ app.use(cors({
     },
     credentials: true,
 }));
+// A batch contains up to 100 encrypted 512-dimensional embeddings.
+app.post('/api/sync/employees', express.json({
+    limit: '4mb',
+    verify(req, _res, buf) {
+        req.directoryBodyHash = require('crypto').createHash('sha256').update(buf).digest('hex');
+    },
+}));
 app.use(express.json());
 
 const mongoose = require('mongoose');

@@ -92,12 +92,25 @@ async function validateOrResolveEmployeeId(employeeId) {
 const getAdminUrl = () => process.env.ADMIN_URL || env.adminUrl || 'http://localhost:5000/api/v1';
 const getSyncSecret = () => process.env.SYNC_SECRET || env.syncSecret;
 
+// Retry-After can be delay-seconds or an HTTP date. A malformed response
+// should neither cause a tight loop nor suspend the whole queue indefinitely.
+function retryAfterDate(headers) {
+    const value = String(headers?.['retry-after'] ?? headers?.['Retry-After'] ?? '').trim();
+    const now = Date.now();
+    let delayMs;
+    if (/^\d+$/.test(value)) delayMs = Number(value) * 1000;
+    else if (/GMT$/i.test(value)) delayMs = Date.parse(value) - now;
+    if (!Number.isFinite(delayMs) || delayMs < 0) delayMs = 60_000;
+    const bounded = Math.max(1000, Math.min(delayMs, 3_600_000));
+    return new Date(now + bounded + crypto.randomInt(1000));
+}
+
 /**
  * Enqueue attendance event into outbox table.
  * Zero data loss guarantee: record is persisted locally before network transmission.
  */
 async function enqueueAttendanceEvent(payload, options = {}) {
-    const eventId = crypto.randomUUID();
+    const eventId = options.eventId || crypto.randomUUID();
     const eventType = payload.check_out ? 'attendance.checked_out' : 'attendance.checked_in';
 
     const eventData = {
@@ -121,6 +134,12 @@ async function enqueueAttendanceEvent(payload, options = {}) {
         next_retry_at: new Date(),
     };
 
+    if (options.eventId) {
+        return AttendanceOutbox.findOneAndUpdate(
+            { event_id: eventId }, { $setOnInsert: eventData },
+            { upsert: true, new: true, session: options.session },
+        );
+    }
     let outboxRecord;
     if (options.session) {
         const created = await AttendanceOutbox.create([eventData], { session: options.session });
@@ -178,9 +197,15 @@ async function processOutboxBatch(batchSize = 10) {
     let errorCount = 0;
 
     for (const event of pendingEvents) {
+        // All workers deliver to one HRMS endpoint. Persist the cooldown on
+        // the rejected event so new scans and restarted workers also wait.
+        if (await AttendanceOutbox.exists({
+            status: 'failed', rate_limited: true, next_retry_at: { $gt: new Date() },
+        })) break;
+
         // Giai đoạn 3 (P0): Atomic conditional claim để chống race condition khi có nhiều workers chạy đồng thời
         const claimedEvent = await AttendanceOutbox.findOneAndUpdate(
-            { _id: event._id, status: { $in: ['pending', 'failed'] } },
+            { _id: event._id, status: { $in: ['pending', 'failed'] }, next_retry_at: { $lte: now } },
             { $set: { status: 'processing', updated_at: new Date() } },
             { new: true }
         );
@@ -228,7 +253,7 @@ async function processOutboxBatch(batchSize = 10) {
                 ? buildSyncHeaders(syncSecret, requestBody)
                 : {};
 
-            await axios.post(
+            const response = await axios.post(
                 `${adminUrl}/attendance/sync-from-device`,
                 requestBody,
                 {
@@ -240,13 +265,34 @@ async function processOutboxBatch(batchSize = 10) {
                 }
             );
 
+            // An HTTP 200 page from a proxy is not an attendance receipt.
+            const receipt = response.data;
+            if (receipt?.success !== true && !(receipt?.success == null && receipt?.status === 'success')) {
+                throw new Error('HRMS did not acknowledge attendance delivery');
+            }
             claimedEvent.status = 'completed';
             claimedEvent.processed_at = new Date();
             claimedEvent.last_error = null;
+            claimedEvent.error_details = null;
+            claimedEvent.rate_limited = undefined;
             await claimedEvent.save();
             processedCount++;
         } catch (err) {
             errorCount++;
+
+            if (err.response?.status === 429) {
+                claimedEvent.status = 'failed';
+                claimedEvent.rate_limited = true;
+                claimedEvent.next_retry_at = retryAfterDate(err.response.headers);
+                claimedEvent.last_error = 'HRMS rate limited attendance sync (HTTP 429)';
+                claimedEvent.error_details = { status: 429 };
+                await claimedEvent.save();
+                console.warn('[OUTBOX] HRMS returned 429. Deferring delivery until ' +
+                    claimedEvent.next_retry_at.toISOString());
+                break;
+            }
+
+            claimedEvent.rate_limited = undefined;
             claimedEvent.retry_count = (claimedEvent.retry_count || 0) + 1;
 
             const responseData = err.response?.data;
@@ -257,7 +303,10 @@ async function processOutboxBatch(batchSize = 10) {
             claimedEvent.last_error = errorMsg;
             claimedEvent.error_details = sanitizedDetails;
 
-            if (claimedEvent.retry_count >= claimedEvent.max_retries) {
+            if (err.response?.status === 409 && responseData?.details?.code === 'REVIEWED_ATTENDANCE_CONFLICT') {
+                claimedEvent.status = 'dead_letter';
+                claimedEvent.reconciliation_reason = 'Compare with the reviewed attendance in HRMS before replay';
+            } else if (claimedEvent.retry_count >= claimedEvent.max_retries) {
                 claimedEvent.status = 'dead_letter';
                 console.error(`[OUTBOX] Event ${claimedEvent.event_id} moved to DEAD_LETTER after ${claimedEvent.retry_count} retries: ${claimedEvent.last_error}`);
             } else {
@@ -274,6 +323,13 @@ async function processOutboxBatch(batchSize = 10) {
     return { processed: processedCount, errors: errorCount };
 }
 
+async function recoverPendingScans() {
+    const Attendance = require('../models/Attendance');
+    const { pushAttendanceToAdmin } = require('./adminSync.service');
+    const records = await Attendance.find({ sync_event_id: { $exists: true } }).limit(50);
+    for (const record of records) await pushAttendanceToAdmin(record, { deferDelivery: true });
+}
+
 let _workerTimer = null;
 
 function startOutboxWorker(intervalMs = 4000) {
@@ -281,6 +337,7 @@ function startOutboxWorker(intervalMs = 4000) {
 
     _workerTimer = setInterval(async () => {
         try {
+            await recoverPendingScans();
             await processOutboxBatch();
         } catch (err) {
             console.error('[OUTBOX_WORKER] Error in outbox processing loop:', err.message);
@@ -361,6 +418,7 @@ module.exports = {
     enqueueAttendanceEvent,
     processOutboxBatch,
     startOutboxWorker,
+    recoverPendingScans,
     stopOutboxWorker,
     getDeadLetterEvents,
     replayDeadLetterEvent,
