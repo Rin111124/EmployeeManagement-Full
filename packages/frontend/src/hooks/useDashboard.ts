@@ -1,3 +1,4 @@
+import type { Employee } from '@/features/employees/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { io } from 'socket.io-client';
@@ -10,12 +11,12 @@ export function useEmployeeStats() {
         queryFn: async () => {
             const res = await api.apiGet('/employees?limit=100');
             const data = res?.data || res || {};
-            const items: any[] = data?.items || [];
+            const items: Employee[] = data?.items || [];
             const total: number = data?.pagination?.total ?? items.length;
 
             // Tính phân bổ theo department
             const deptMap: Record<string, number> = {};
-            items.forEach((emp: any) => {
+            items.forEach((emp) => {
                 const dept = emp.department || 'Unknown';
                 deptMap[dept] = (deptMap[dept] || 0) + 1;
             });
@@ -147,8 +148,8 @@ export function usePayrollTrend() {
                     try {
                         const res = await api.apiGet(`/payroll?year=${year}&month=${month}&limit=100`);
                         const data = res?.data || res || {};
-                        const items: any[] = data?.items || data?.data || [];
-                        const total = items.reduce((sum: number, p: any) => sum + (p.net_salary || 0), 0);
+                        const items: { net_salary: number }[] = data?.items || data?.data || [];
+                        const total = items.reduce((sum: number, p) => sum + (p.net_salary || 0), 0);
                         return { month: label, amount: total };
                     } catch {
                         return { month: label, amount: 0 };
@@ -170,8 +171,7 @@ export function useAttendanceSocket() {
         const SOCKET_URL = api.API_BASE.replace('/api/v1', '');
         const socket = io(SOCKET_URL);
 
-        socket.on('attendance:update', (data) => {
-            console.log('[WebSocket] Attendance update received:', data);
+        socket.on('attendance:update', () => {
             // Invalidate attendance queries để gọi lại API mới nhất
             queryClient.invalidateQueries({ queryKey: ['attendance'] });
         });

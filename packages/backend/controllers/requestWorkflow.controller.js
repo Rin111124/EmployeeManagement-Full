@@ -28,6 +28,7 @@ function createWorkflowController(type, labels) {
                 REQUEST_STATUS.APPROVED,
                 req.user._id,
                 req.body.review_note,
+                req.user,
             );
             await auditService.logAction({
                 userId: req.user._id,
@@ -50,6 +51,7 @@ function createWorkflowController(type, labels) {
                 REQUEST_STATUS.REJECTED,
                 req.user._id,
                 req.body.review_note,
+                req.user,
             );
             await auditService.logAction({
                 userId: req.user._id,

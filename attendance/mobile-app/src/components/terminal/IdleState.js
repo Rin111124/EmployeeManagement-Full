@@ -99,7 +99,7 @@ export default function IdleState({
   }
 
   const ovalBorderColor = isReady 
-    ? 'rgba(56, 189, 248, 0.7)' // Sky blue
+    ? 'rgba(128, 183, 255, 0.7)' // Sky blue
     : isUnauthorized
       ? 'rgba(245, 158, 11, 0.75)' // Amber
       : isConnecting 
@@ -109,51 +109,53 @@ export default function IdleState({
   return (
     <View style={styles.container}>
       {/* Modern Oval Face Biometric Guide (Responsive clamping) */}
-      <TouchableOpacity 
-        style={styles.faceGuideArea} 
-        onPress={handlePress}
-        activeOpacity={0.9}
-      >
-        <Animated.View 
-          style={[
-            styles.ovalFrame, 
-            { 
-              width: targetOvalWidth,
-              height: targetOvalHeight,
-              borderRadius: targetOvalWidth / 2,
-              borderColor: ovalBorderColor,
-              transform: [{ scale: pulseAnim }]
-            }
-          ]}
+      <View style={styles.guideSpace}>
+        <TouchableOpacity
+          style={styles.faceGuideArea}
+          onPress={handlePress}
+          activeOpacity={0.9}
         >
-          {/* Subtle Corner Brackets for alignment */}
-          <View style={[styles.cornerMark, styles.cornerTL, { top: targetOvalHeight * 0.1, left: targetOvalWidth * 0.05 }]} />
-          <View style={[styles.cornerMark, styles.cornerTR, { top: targetOvalHeight * 0.1, right: targetOvalWidth * 0.05 }]} />
-          <View style={[styles.cornerMark, styles.cornerBL, { bottom: targetOvalHeight * 0.1, left: targetOvalWidth * 0.05 }]} />
-          <View style={[styles.cornerMark, styles.cornerBR, { bottom: targetOvalHeight * 0.1, right: targetOvalWidth * 0.05 }]} />
+          <Animated.View
+            style={[
+              styles.ovalFrame,
+              {
+                width: targetOvalWidth,
+                height: targetOvalHeight,
+                borderRadius: targetOvalWidth / 2,
+                borderColor: ovalBorderColor,
+                transform: [{ scale: pulseAnim }]
+              }
+            ]}
+          >
+            {/* Subtle Corner Brackets for alignment */}
+            <View style={[styles.cornerMark, styles.cornerTL, { top: targetOvalHeight * 0.1, left: targetOvalWidth * 0.05 }]} />
+            <View style={[styles.cornerMark, styles.cornerTR, { top: targetOvalHeight * 0.1, right: targetOvalWidth * 0.05 }]} />
+            <View style={[styles.cornerMark, styles.cornerBL, { bottom: targetOvalHeight * 0.1, left: targetOvalWidth * 0.05 }]} />
+            <View style={[styles.cornerMark, styles.cornerBR, { bottom: targetOvalHeight * 0.1, right: targetOvalWidth * 0.05 }]} />
 
-          {/* Guide Chip */}
-          <View style={styles.guideChip}>
-            {isUnauthorized ? (
-              <ShieldAlert color="#F59E0B" size={12} />
-            ) : (
-              <Sparkles color="#38BDF8" size={12} />
-            )}
-            <Text style={[styles.guideChipText, isUnauthorized && { color: '#F59E0B' }]}>
-              {isDisconnected 
-                ? 'MẤT KẾT NỐI' 
-                : isConnecting 
-                  ? 'ĐANG ĐỒNG BỘ...' 
-                  : isUnauthorized
-                    ? 'KIOSK CHƯA KÍCH HOẠT'
-                    : 'HƯỚNG MẶT VÀO KHUNG'}
-            </Text>
-          </View>
-        </Animated.View>
-      </TouchableOpacity>
+            {/* Guide Chip */}
+            <View style={styles.guideChip}>
+              {isUnauthorized ? (
+                <ShieldAlert color="#FFD280" size={12} />
+              ) : (
+                <Sparkles color="#96C4FF" size={12} />
+              )}
+              <Text style={[styles.guideChipText, isUnauthorized && { color: '#FFD280' }]}>
+                {isDisconnected
+                  ? 'MẤT KẾT NỐI'
+                  : isConnecting
+                    ? 'ĐANG ĐỒNG BỘ...'
+                    : isUnauthorized
+                      ? 'KIOSK CHƯA KÍCH HOẠT'
+                      : 'HƯỚNG MẶT VÀO KHUNG'}
+              </Text>
+            </View>
+          </Animated.View>
+        </TouchableOpacity>
+      </View>
 
       {/* Clock & Date Section */}
-      <View style={styles.clockSection}>
+      <View style={[styles.clockSection, isLandscape && styles.clockSide]}>
         <Text style={[styles.clockTime, height < 700 && { fontSize: 36 }]}>
           {timeString}
         </Text>
@@ -175,7 +177,7 @@ export default function IdleState({
           {isReady && (
             <>
               <View style={styles.actionIconBox}>
-                <ScanFace color="#10B981" size={24} />
+                <ScanFace color="#FFFFFF" size={24} />
               </View>
               <View style={styles.actionTextBox}>
                 <Text style={styles.actionTitle}>CHẠM ĐỂ ĐIỂM DANH</Text>
@@ -187,10 +189,10 @@ export default function IdleState({
           {isUnauthorized && (
             <>
               <View style={[styles.actionIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.18)' }]}>
-                <ShieldAlert color="#F59E0B" size={22} />
+                <ShieldAlert color="#FFD280" size={22} />
               </View>
               <View style={styles.actionTextBox}>
-                <Text style={[styles.actionTitle, { color: '#F59E0B' }]}>KIOSK CHƯA KÍCH HOẠT</Text>
+                <Text style={[styles.actionTitle, { color: '#FFD280' }]}>KIOSK CHƯA KÍCH HOẠT</Text>
                 <Text style={styles.actionSubtitle}>Chạm để mở Cài đặt & gửi phê duyệt</Text>
               </View>
             </>
@@ -200,11 +202,11 @@ export default function IdleState({
             <>
               <View style={[styles.actionIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
                 <Animated.View style={{ transform: [{ rotate: spin }] }}>
-                  <RefreshCw color="#F59E0B" size={22} />
+                  <RefreshCw color="#FFD280" size={22} />
                 </Animated.View>
               </View>
               <View style={styles.actionTextBox}>
-                <Text style={[styles.actionTitle, { color: '#F59E0B' }]}>ĐANG KẾT NỐI MÁY CHỦ</Text>
+                <Text style={[styles.actionTitle, { color: '#FFD280' }]}>ĐANG KẾT NỐI MÁY CHỦ</Text>
                 <Text style={styles.actionSubtitle}>Vui lòng chờ trong giây lát...</Text>
               </View>
             </>
@@ -213,10 +215,10 @@ export default function IdleState({
           {isDisconnected && (
             <>
               <View style={[styles.actionIconBox, { backgroundColor: 'rgba(239, 68, 68, 0.15)' }]}>
-                <WifiOff color="#EF4444" size={22} />
+                <WifiOff color="#FFABB6" size={22} />
               </View>
               <View style={styles.actionTextBox}>
-                <Text style={[styles.actionTitle, { color: '#EF4444' }]}>MẤT KẾT NỐI MÁY CHỦ</Text>
+                <Text style={[styles.actionTitle, { color: '#FFABB6' }]}>MẤT KẾT NỐI MÁY CHỦ</Text>
                 <Text style={styles.actionSubtitle}>Chạm vào đây để kết nối lại</Text>
               </View>
             </>
@@ -233,20 +235,25 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 4,
+  },
+  guideSpace: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   faceGuideArea: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   ovalFrame: {
-    borderWidth: 2.5,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'flex-start',
     paddingTop: 16,
-    shadowColor: '#38BDF8',
+    shadowColor: '#96C4FF',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.14,
     shadowRadius: 16,
     elevation: 4,
   },
@@ -254,7 +261,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 20,
     height: 20,
-    borderColor: '#38BDF8',
+    borderColor: '#DBEAFE',
   },
   cornerTL: {
     borderTopWidth: 3,
@@ -280,39 +287,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    paddingHorizontal: 12,
+    backgroundColor: '#102340',
+    paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+    borderColor: 'rgba(128, 183, 255, 0.35)',
+    minWidth: 168,
+    justifyContent: 'center',
   },
   guideChipText: {
     color: '#E2E8F0',
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 0.5,
+    letterSpacing: 0,
+    textAlign: 'center',
   },
   clockSection: {
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-    borderRadius: 16,
-    paddingHorizontal: 20,
+    backgroundColor: 'rgba(10, 30, 55, 0.94)',
+    borderRadius: 18,
+    paddingHorizontal: 22,
     paddingVertical: 8,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.08)',
+    marginBottom: 16,
+  },
+  clockSide: {
+    position: 'absolute',
+    left: '4%',
+    top: '8%',
+    maxWidth: '26%',
+    paddingHorizontal: 12,
   },
   clockTime: {
     color: '#FFFFFF',
-    fontSize: 42,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontSize: 40,
+    fontWeight: '700',
+    letterSpacing: -0.8,
     textAlign: 'center',
   },
   clockDate: {
-    color: '#94A3B8',
+    color: '#D8E9FF',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '500',
     marginTop: 2,
     textAlign: 'center',
     textTransform: 'capitalize',
@@ -320,37 +338,39 @@ const styles = StyleSheet.create({
   actionCardWrapper: {
     width: '100%',
     alignItems: 'center',
-    paddingBottom: 8,
+    paddingBottom: 16,
   },
   actionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    backgroundColor: 'rgba(15, 23, 42, 0.92)',
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 22,
+    gap: 12,
+    backgroundColor: '#215FE0',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 17,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    shadowColor: '#10B981',
+    borderColor: '#83B1FF',
+    shadowColor: '#102340',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 14,
-    elevation: 8,
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 5,
   },
   actionCardWarning: {
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-    shadowColor: '#F59E0B',
+    borderColor: '#BD9052',
+    shadowColor: '#102340',
+    backgroundColor: '#102340',
   },
   actionCardDanger: {
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-    shadowColor: '#EF4444',
+    borderColor: '#9B586A',
+    shadowColor: '#102340',
+    backgroundColor: '#102340',
   },
   actionIconBox: {
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -360,14 +380,15 @@ const styles = StyleSheet.create({
   },
   actionTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0.1,
   },
   actionSubtitle: {
-    color: '#94A3B8',
-    fontSize: 12,
+    color: '#E0EBFC',
+    fontSize: 13,
     fontWeight: '500',
     marginTop: 2,
+    lineHeight: 18,
   },
 });

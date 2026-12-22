@@ -158,6 +158,12 @@ except Exception as e:
 LIVENESS_ENABLED = os.environ.get("LIVENESS_ENABLED", "true").lower() in {"1", "true", "yes"}
 LIVENESS_MODEL_PATH = os.environ.get("LIVENESS_MODEL_PATH", "")
 LIVENESS_THRESHOLD = float(os.environ.get("LIVENESS_THRESHOLD", "0.70"))
+if not 0 < LIVENESS_THRESHOLD <= 1:
+    raise ValueError("LIVENESS_THRESHOLD must be in (0, 1]")
+MIN_FACE_PIXELS = int(os.environ.get("MIN_FACE_PIXELS", "80"))
+MIN_FACE_SHARPNESS = float(os.environ.get("MIN_FACE_SHARPNESS", "18"))
+if MIN_FACE_PIXELS < 20 or not 0 <= MIN_FACE_SHARPNESS < float("inf"):
+    raise ValueError("Invalid face quality limits")
 
 if _ENVIRONMENT.lower() in {"production", "prod"} and not LIVENESS_ENABLED:
     raise RuntimeError("LIVENESS_ENABLED must be true in production (Presentation Attack Detection cannot be disabled)")
@@ -210,14 +216,6 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
     3. Facial detection confidence & geometric proportion
     4. ONNX model inference (MiniFASNet 3-class / binary deep learning PAD model)
     """
-    if not LIVENESS_ENABLED:
-        return {
-            "is_live": True,
-            "score": 1.0,
-            "method": "disabled",
-            "warning": "Liveness evaluation disabled"
-        }
-
     try:
         bbox = [int(max(0, v)) for v in face.bbox]
         x1, y1, x2, y2 = bbox[0], bbox[1], bbox[2], bbox[3]
@@ -291,6 +289,7 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
 
         final_score = heuristic_score
         details = {
+            "sharpness": round(lap_var, 2),
             "lighting": {
                 "mean_luminance": round(mean_lum, 1),
                 "std_luminance": round(std_lum, 1),
@@ -307,6 +306,10 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
                 **({"warning": pose_warning} if pose_warning else {})
             }
         }
+        # The capture quality checks also run in development with PAD disabled.
+        if not LIVENESS_ENABLED:
+            return {"is_live": True, "score": 1.0, "method": "disabled",
+                    "details": details, "warning": "Liveness evaluation disabled"}
         if _pad_session is not None:
             method_name = "rgb-pad-model"
             try:
@@ -351,7 +354,9 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
                 arr = raw_output if isinstance(raw_output, np.ndarray) else np.asarray(raw_output)
                 arr_flat = arr.flatten()
 
-                if len(arr_flat) >= 3:
+                if not np.isfinite(arr_flat).all():
+                    raise ValueError("Invalid PAD result")
+                if len(arr_flat) == 3:
                     # 3-class model (MiniFASNet: index 0=print-attack, index 1=live, index 2=replay-attack)
                     exp_vals = np.exp(arr_flat[:3] - np.max(arr_flat[:3]))
                     probs = exp_vals / np.sum(exp_vals)
@@ -370,13 +375,14 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
                 elif len(arr_flat) == 1:
                     model_score = float(arr_flat[0])
                 else:
-                    model_score = heuristic_score
+                    raise ValueError("Unsupported PAD output shape")
+                if not 0 <= model_score <= 1:
+                    raise ValueError("Invalid PAD score")
 
                 # When deep learning PAD model is active, use its prediction directly
                 final_score = model_score
-            except Exception as e:
-                print(f"[AI] Warning: Exception in PAD inference: {e}")
-                final_score = heuristic_score
+            except Exception:
+                return {"is_live": False, "score": 0.0, "method": "pad-inference-error"}
         else:
             if _ENVIRONMENT.lower() in {"production", "prod"}:
                 return {
@@ -388,13 +394,7 @@ def evaluate_face_liveness(img_bgr, face) -> dict:
             method_name = "heuristic-texture-color"
 
         final_score = max(0.0, min(1.0, float(final_score)))
-        if _pad_session is not None and details and "p_live" in details:
-            # Genuine face: meets threshold OR model recognizes live as dominant class
-            is_live = bool(final_score >= LIVENESS_THRESHOLD or (details["p_live"] >= 0.50 and details["p_live"] > details["p_replay"] and details["p_live"] > details["p_print"]))
-        else:
-            is_live = bool(final_score >= LIVENESS_THRESHOLD)
-
-        print(f"[AI PAD] det_score={face.det_score:.3f}, final_score={final_score:.4f}, is_live={is_live}, details={details}")
+        is_live = bool(final_score >= LIVENESS_THRESHOLD)
 
         res = {
             "is_live": is_live,
@@ -437,11 +437,15 @@ async def health():
         },
         "liveness_pad": {
             "enabled": LIVENESS_ENABLED,
+            "min_face_pixels": MIN_FACE_PIXELS,
+            "min_sharpness": MIN_FACE_SHARPNESS,
             "threshold": LIVENESS_THRESHOLD,
             "model_path": LIVENESS_MODEL_PATH or None,
             "model_loaded": _pad_session is not None,
             "error": _pad_model_load_error,
-            "mode": "rgb-pad-model" if _pad_session else ("heuristic-texture-color" if _ENVIRONMENT.lower() not in {"production", "prod"} else "fail-closed-no-model")
+            "mode": "disabled" if not LIVENESS_ENABLED else (
+                "rgb-pad-model" if _pad_session else ("heuristic-texture-color" if _ENVIRONMENT.lower() not in {"production", "prod"} else "fail-closed-no-model")
+            )
         }
     }
 
@@ -484,11 +488,15 @@ def _calculate_eye_region_variance(img_bgr, face):
 def _verify_active_challenge(face1, img1, face2, img2, action):
     """Verify interactive user action challenge between primary and secondary frames."""
     action = (action or "").lower().strip()
+    if any(getattr(face, "kps", None) is None or len(face.kps) < 5 or
+           not np.isfinite(face.kps).all() for face in (face1, face2)):
+        return False, 0.0, "Missing facial landmarks"
     if action in {"turn_left", "turn_right"}:
         y1, _ = _calculate_face_yaw_pitch(face1)
         y2, _ = _calculate_face_yaw_pitch(face2)
         yaw_diff = y2 - y1
-        verified = bool(abs(yaw_diff) >= 7.0)
+        # The saved image is unmirrored. The subject's left is image right.
+        verified = bool(yaw_diff >= 7.0 if action == "turn_left" else yaw_diff <= -7.0)
         return verified, round(yaw_diff, 2), f"Yaw delta: {yaw_diff:.1f} deg"
     elif action == "nod":
         _, p1 = _calculate_face_yaw_pitch(face1)
@@ -549,6 +557,15 @@ async def _extract_face_and_liveness(upload_file: UploadFile) -> tuple:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
     # In-memory buffer decode directly from RAM (zero disk I/O overhead)
+    # Read dimensions before OpenCV allocates the decoded image.
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(BytesIO(contents), formats=["JPEG", "PNG"]) as source:
+            if max(source.size) > MAX_PIXEL_DIMENSION or min(source.size) < 20:
+                raise HTTPException(status_code=422, detail="Kích thước ảnh không phù hợp. Vui lòng chụp lại.")
+    except (OSError, Image.DecompressionBombError, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid or corrupt image format")
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if img is None:
@@ -595,24 +612,47 @@ async def _extract_face_and_liveness(upload_file: UploadFile) -> tuple:
             )
 
     if not faces:
-        raise HTTPException(status_code=422, detail="No face detected in the image")
-
-    faces = [f for f in faces if f.bbox is not None and len(f.bbox) >= 4]
-    if not faces:
-        raise HTTPException(status_code=422, detail="No face detected with a valid bounding box")
-
-    faces = sorted(
-        faces,
-        key=lambda x: (float(x.bbox[2]) - float(x.bbox[0])) * (float(x.bbox[3]) - float(x.bbox[1])),
-        reverse=True,
-    )
-
+        raise HTTPException(422, "Chưa thấy khuôn mặt. Hãy nhìn thẳng vào camera.")
+    if len(faces) != 1:
+        raise HTTPException(422, "Có nhiều khuôn mặt. Chỉ một người đứng trước camera mỗi lần.")
     face = faces[0]
-    if face.normed_embedding is None:
-        raise HTTPException(status_code=422, detail="Face detected but embedding extraction failed")
-
-    pad_result = evaluate_face_liveness(img, face)
+    if face.bbox is None or len(face.bbox) < 4 or not np.isfinite(face.bbox).all():
+        raise HTTPException(422, "Vui lòng đưa toàn bộ khuôn mặt vào khung.")
+    x1, y1, x2, y2 = face.bbox[:4]
+    if min(x1, y1) < 0 or x2 > img.shape[1] or y2 > img.shape[0]:
+        raise HTTPException(422, "Khuôn mặt nằm ngoài khung. Hãy lùi lại và đứng vào giữa.")
+    if min(x2 - x1, y2 - y1) < MIN_FACE_PIXELS:
+        raise HTTPException(422, "Khuôn mặt quá nhỏ. Hãy tiến gần camera hơn.")
+    vector = np.asarray(face.normed_embedding)
+    if (vector.shape != (512,) or not np.isfinite(vector).all() or
+            not np.isclose(np.linalg.norm(vector), 1, atol=0.01) or
+            face.det_score is None or not np.isfinite(face.det_score)):
+        raise HTTPException(422, "Không trích xuất được khuôn mặt. Vui lòng chụp lại.")
+    async with _inference_semaphore:
+        pad_result = await asyncio.to_thread(evaluate_face_liveness, img, face)
+    if pad_result["method"] in {"pad-inference-error", "error", "fail-closed-no-model"}:
+        raise HTTPException(503, "Không thể kiểm tra khuôn mặt. Vui lòng thử lại sau.")
+    details = pad_result.get("details", {})
+    quality_check(details)
     return face, pad_result, faces, img
+
+
+def quality_check(details):
+    light = details.get("lighting", {})
+    pose = details.get("pose", {})
+    if light.get("is_low_light") or light.get("is_backlit"):
+        raise HTTPException(422, "Khuôn mặt bị tối hoặc ngược sáng. Hãy quay về phía nguồn sáng.")
+    if light.get("is_glare"):
+        raise HTTPException(422, "Ảnh bị chói. Hãy tránh ánh sáng chiếu thẳng vào mặt.")
+    if pose.get("distance") == "too_far":
+        raise HTTPException(422, "Hãy tiến gần camera hơn.")
+    if pose.get("distance") == "too_close":
+        raise HTTPException(422, "Hãy lùi lại để khuôn mặt nằm gọn trong khung.")
+    if pose.get("warning"):
+        raise HTTPException(422, "Góc nghiêng quá lớn. Hãy nhìn thẳng hoặc chỉ xoay nhẹ theo hướng dẫn.")
+    if "sharpness" in details and details["sharpness"] < MIN_FACE_SHARPNESS:
+        raise HTTPException(422, "Ảnh bị mờ. Hãy giữ yên và lau ống kính nếu cần.")
+
 
 @app.post("/extract-features")
 async def extract_features(
@@ -664,10 +704,9 @@ async def extract_features(
                     detail=f"Multi-frame subject mismatch (similarity {sim:.3f} < 0.65): Consecutive frames show different subjects"
                 )
 
-            # Combined multi-frame liveness verification
-            liveness_score = round(float((pad1["score"] + pad2["score"]) / 2.0), 4)
-            is_live = bool(liveness_score >= LIVENESS_THRESHOLD or (pad1["is_live"] and pad2["is_live"]) or (pad1["is_live"] and liveness_score >= 0.50))
-            print(f"[AI EXTRACT] multi-frame: f1={pad1['score']}(live={pad1['is_live']}), f2={pad2['score']}(live={pad2['is_live']}), sim={sim:.3f} -> combined_live={is_live}, score={liveness_score}")
+            # A high score on one frame cannot compensate for a failed frame.
+            liveness_score = min(pad1["score"], pad2["score"])
+            is_live = bool(pad1["is_live"] and pad2["is_live"] and liveness_score >= LIVENESS_THRESHOLD)
 
             # Verify active action challenge if requested
             if req_action and req_action != "none":
@@ -696,9 +735,13 @@ async def extract_features(
             }
         except HTTPException:
             raise
-        except Exception as sec_err:
-            print(f"[AI] Secondary frame processing error (falling back to single frame): {sec_err}")
+        except Exception as exc:
+            raise HTTPException(503, "Không xử lý được ảnh thứ hai. Vui lòng chụp lại.") from exc
 
+    if req_action and req_action != "none" and not multiframe_info.get("action_verified"):
+        raise HTTPException(422, "Chưa ghi nhận đúng động tác. Vui lòng làm theo hướng dẫn trên màn hình.")
+    if not is_live:
+        raise HTTPException(422, "Chưa xác minh được khuôn mặt thật. Hãy nhìn vào camera và thử lại.")
     result_data = {
         "success": True,
         "embedding": embedding,
@@ -712,6 +755,7 @@ async def extract_features(
             "method": pad1["method"],
             "confidence": liveness_score,
             "threshold": LIVENESS_THRESHOLD,
+            "quality": pad1.get("details", {}),
             **multiframe_info,
         },
     }
@@ -788,32 +832,27 @@ async def compute_match(
     if len(request.candidates) > 5000:
         raise HTTPException(status_code=413, detail="Too many candidates")
 
-    # Convert to numpy arrays
-    query = np.array(request.query_embedding)
-    
-    # Extract IDs and embeddings matrix
-    candidate_ids = []
-    candidate_embeddings = []
-    
-    for c in request.candidates:
-        if "id" not in c or "embedding" not in c:
-            raise HTTPException(status_code=400, detail="Each candidate must include id and embedding")
-        if len(c["embedding"]) != 512:
-            raise HTTPException(status_code=400, detail="candidate embeddings must contain 512 values")
-        candidate_ids.append(c["id"])
-        candidate_embeddings.append(c["embedding"])
-        
-    matrix = np.array(candidate_embeddings)
-    
-    # Compute Cosine Similarity: (A . B) / (||A|| * ||B||)
-    # Since InsightFace embeddings are already normalized (normed_embedding),
-    # cosine similarity is just the dot product.
-    similarities = np.dot(matrix, query)
-    
-    # Find the best match
-    best_idx = np.argmax(similarities)
+    if not 0 < request.threshold <= 1:
+        raise HTTPException(400, "Invalid match threshold")
+    candidate_ids = [candidate.get("id") for candidate in request.candidates]
+    if any(not isinstance(key, str) or not key for key in candidate_ids) or len(set(candidate_ids)) != len(candidate_ids):
+        raise HTTPException(400, "Expected unique candidate ids")
+    try:
+        matrix = np.asarray([request.query_embedding] + [c.get("embedding") for c in request.candidates], dtype=np.float64)
+        if matrix.shape != (len(candidate_ids) + 1, 512) or not np.isfinite(matrix).all():
+            raise ValueError()
+        norms = np.linalg.norm(matrix, axis=1)
+        if not np.isfinite(norms).all() or (norms <= 0).any():
+            raise ValueError()
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(400, "Expected non-zero embeddings with 512 finite values")
+    matrix /= norms[:, None]
+    similarities = np.clip(matrix[1:] @ matrix[0], -1, 1)
+    order = np.argsort(-similarities, kind="stable")
+    best_idx = order[0]
     best_score = float(similarities[best_idx])
-    
+    runner_up = float(similarities[order[1]]) if len(order) > 1 else None
+
     if best_score >= request.threshold:
         return {
             "success": True,
@@ -821,14 +860,14 @@ async def compute_match(
                 "id": candidate_ids[best_idx],
                 "score": best_score
             },
-            "best_score": best_score,
+            "best_score": best_score, "second_best_score": runner_up,
             "match_found": True
         }
     
     return {
         "success": True,
         "match_found": False,
-        "best_score": best_score,
+        "best_score": best_score, "second_best_score": runner_up,
         "message": "No match above threshold"
     }
 

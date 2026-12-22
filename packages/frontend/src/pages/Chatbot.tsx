@@ -1,31 +1,30 @@
+import { asApiError } from '@/lib/apiError';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
+import { useLocation } from 'react-router-dom';
+import PolicyLibrary from '../components/PolicyLibrary';
 import remarkGfm from 'remark-gfm';
 import {
-    AlertCircle,
     BookOpen,
     Bot,
     Check,
-    CheckCircle2,
     Copy,
-    Database,
     FileCheck,
-    FileText,
     History,
     Loader2,
     MessageSquare,
     MessageSquareText,
     Plus,
     RotateCcw,
-    Search,
     Send,
     ShieldCheck,
-    Sparkles,
     Square,
     Trash2,
     UserRound,
     Wand2,
 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { API_BASE, apiGet, apiPost } from '../lib/api';
 import { cn } from '../lib/utils';
 
@@ -58,6 +57,8 @@ export type ChatMessage = {
         expires_in_minutes: number;
     };
     actionConfirmed?: boolean;
+    toolLabels?: string[];
+    suggestions?: string[];
     actionSubmitting?: boolean;
     isStreaming?: boolean;
     timestamp?: string;
@@ -83,6 +84,9 @@ const PROMPT_CATEGORIES = [
     {
         name: '👤 Cá nhân',
         prompts: [
+            'Tổng hợp công, phép và tăng ca của tôi tháng này',
+            'So sánh công, phép và tăng ca của tôi tháng này với tháng trước',
+            'Tôi cần xử lý gì tháng này?',
             'Hôm nay tôi đã chấm công lúc mấy giờ?',
             'Tôi còn bao nhiêu ngày phép năm, có đủ nghỉ 3 ngày không?',
             'Phiếu lương của tôi tháng gần nhất',
@@ -93,14 +97,20 @@ const PROMPT_CATEGORIES = [
     {
         name: '✍️ Soạn đơn 1 chạm',
         prompts: [
-            'Tôi muốn xin nghỉ phép từ 15/11 đến 16/11 vì việc gia đình',
+            'Tôi muốn xin nghỉ phép buổi sáng ngày mai vì việc gia đình',
             'Đăng ký tăng ca 2 tiếng hôm nay',
             'Tạo đơn giải trình quên chấm công hôm qua',
             'Trạng thái các đơn từ của tôi',
         ],
     },
     {
+        name: '📊 Báo cáo quản lý',
+        reports: true,
+        prompts: ['Báo cáo quản trị tháng này', 'Cảnh báo quản trị', 'Phân tích chấm công tháng trước'],
+    },
+    {
         name: '🏢 Quản trị (Admin/HR)',
+        management: true,
         prompts: [
             'Hãy tìm ra những nhân viên xuất sắc của tháng',
             'Thống kê những người đi làm muộn trong 10 ngày qua',
@@ -117,7 +127,7 @@ const PROMPT_CATEGORIES = [
             'Quy định xin nghỉ phép năm theo quy chế công ty',
             'Quy định làm thêm giờ OT tính hệ số như thế nào?',
             'Tiêu chuẩn đồng phục và thời gian làm việc',
-            'Viết giúp tôi một email xin nghỉ phép gửi quản lý chuyên nghiệp',
+            'Thủ tục xin nghỉ phép gồm những bước nào?',
         ],
     },
 ];
@@ -149,6 +159,8 @@ function formatIntent(intent?: string) {
         kpi_stats: 'KPI',
         policy_query: 'Quy định',
         action_draft: 'Soạn đơn',
+        personal_report: 'Tổng hợp cá nhân',
+        management_trends: 'So sánh theo tháng',
         overview: 'Tổng quan',
         general_chat: 'Trò chuyện',
         assistant_advisory: 'Tư vấn HR',
@@ -161,7 +173,7 @@ function formatProvider(provider?: string) {
     if (!provider) return 'Dữ liệu nội bộ';
     if (provider.startsWith('ollama')) return `Ollama (${provider.replace('ollama:', '')})`;
     if (provider === 'database' || provider === 'offline:database' || provider === 'local:database') {
-        return 'CSDL nội bộ (Air-Gapped)';
+        return 'Dữ liệu nội bộ';
     }
     if (provider === 'fallback') return 'CSDL nội bộ (Dự phòng)';
     if (provider === 'policy:protected') return 'Bảo vệ quyền riêng tư (RBAC)';
@@ -171,20 +183,31 @@ function formatProvider(provider?: string) {
 const DEFAULT_INTRO_MESSAGE: ChatMessage = {
     id: 'intro-msg',
     role: 'assistant',
-    content:
-        'Dạ em chào anh/chị! 👋 Em là **Trợ lý Ảo Nhân sự AI (Virtual HR Assistant)**.\n\nEm có thể trò chuyện tự nhiên, giải thích quy chế và tra cứu tức thì dữ liệu nhân sự nội bộ theo đúng phân quyền của anh/chị:\n- ⏰ **Chấm công & Ca làm:** Giờ check-in/out, phân ca tuần, số lần đi muộn\n- 🏖️ **Nghỉ phép & Tăng ca:** Số ngày phép còn lại, đăng ký OT, soạn đơn 1 chạm\n- 💵 **Lương & Hợp đồng:** Bảng lương thực lĩnh, chi tiết phụ cấp, hợp đồng\n- 📖 **Quy định công ty:** Tra cứu quy chế kèm trích dẫn văn bản chính thức\n- ✍️ **Soạn thảo văn bản:** Viết email xin phép, thư bàn giao công việc\n\nAnh/chị cần em hỗ trợ điều gì hôm nay ạ? ✨',
+    content: 'Mình là **trợ lý nhân sự HRMS**. Bạn có thể hỏi về bảng công, phép, tăng ca, lương và quy định nội bộ.\n\n' +
+        'Thử hỏi **“Tổng hợp công, phép và tăng ca của tôi tháng này”**, sau đó hỏi **“Còn tháng trước?”**\n\n' +
+        'Nếu cần gửi đơn, bạn có thể bổ sung thông tin qua nhiều tin nhắn. Mình chỉ gửi sau khi bạn xác nhận.',
     intent: 'overview',
     provider: 'database',
     timestamp: formatTimeNow(),
 };
 
-const SESSIONS_STORAGE_KEY = 'hrms_ai_chat_sessions_v1';
-const CURRENT_SESSION_ID_KEY = 'hrms_ai_current_session_id';
-
 export default function Chatbot() {
+    const { user } = useAuth();
+    if (!user) return null;
+    const scope = [user._id, user.employee_id, ...user.roles].join('-');
+    const management = user.roles.some(role => ['Admin', 'HR'].includes(role));
+    return <AgentChat key={scope} scope={scope} management={management} reports={management || user.roles.includes('Manager')} />;
+}
+
+function AgentChat({ scope, management, reports }: { scope: string; management: boolean; reports: boolean }) {
+    const location = useLocation();
+    const categories = PROMPT_CATEGORIES.filter(category => (!category.management || management) && (!category.reports || reports));
+    const SESSIONS_STORAGE_KEY = 'hrms_agent_sessions_v2_' + scope;
+    const CURRENT_SESSION_ID_KEY = 'hrms_agent_current_v2_' + scope;
+    const { t } = useTranslation();
     const [sessions, setSessions] = useState<ChatSession[]>(() => {
         try {
-            const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
+            const raw = sessionStorage.getItem(SESSIONS_STORAGE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -192,7 +215,7 @@ export default function Chatbot() {
         } catch {}
         return [
             {
-                id: 'default-session',
+                id: 'web-' + Date.now(),
                 title: 'Cuộc trò chuyện mới',
                 updatedAt: new Date().toISOString(),
                 messages: [DEFAULT_INTRO_MESSAGE],
@@ -202,9 +225,9 @@ export default function Chatbot() {
 
     const [currentSessionId, setCurrentSessionId] = useState<string>(() => {
         try {
-            return localStorage.getItem(CURRENT_SESSION_ID_KEY) || 'default-session';
+            return sessionStorage.getItem(CURRENT_SESSION_ID_KEY) || sessions[0].id;
         } catch {
-            return 'default-session';
+            return sessions[0].id;
         }
     });
 
@@ -213,39 +236,47 @@ export default function Chatbot() {
             sessions.find((s) => s.id === currentSessionId) ||
             sessions[0] || {
                 id: 'default-session',
-                title: 'Cuộc trò chuyện mới',
+                title: t('chatbot:default_session_title'),
                 updatedAt: new Date().toISOString(),
                 messages: [DEFAULT_INTRO_MESSAGE],
             }
         );
-    }, [sessions, currentSessionId]);
+    }, [sessions, currentSessionId, t]);
 
     const messages = currentSession.messages;
 
     const [question, setQuestion] = useState('');
+    useEffect(() => {
+        if (reports && new URLSearchParams(location.search).get('report') === 'alerts') {
+            setQuestion('Cảnh báo quản trị');
+        }
+    }, [location, reports]);
+
     const [isSending, setIsSending] = useState(false);
     const [serviceStatus, setServiceStatus] = useState<OperationalStatus>({ status: 'loading' });
     const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
     const [activeCategoryIndex, setActiveCategoryIndex] = useState(0);
 
+    const inputRef = useRef<HTMLTextAreaElement | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
 
     const canSend = useMemo(() => question.trim().length > 0 && !isSending, [question, isSending]);
 
-    // Save sessions to localStorage
+    // Scope transcripts to the signed-in user and keep draft tokens in memory only.
     useEffect(() => {
         try {
-            localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
-            localStorage.setItem(CURRENT_SESSION_ID_KEY, currentSessionId);
+            sessionStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions, (key, value) =>
+                key === 'actionDraft' ? undefined : value));
+            sessionStorage.setItem(CURRENT_SESSION_ID_KEY, currentSessionId);
         } catch {}
-    }, [sessions, currentSessionId]);
+    }, [sessions, currentSessionId, SESSIONS_STORAGE_KEY, CURRENT_SESSION_ID_KEY]);
 
     // Check operational status
     useEffect(() => {
         let isMounted = true;
         apiGet('/chatbot/status')
-            .then((res: any) => {
+            .then((res) => {
                 if (isMounted && res?.data) {
                     setServiceStatus(res.data);
                 }
@@ -311,6 +342,7 @@ export default function Chatbot() {
         e.stopPropagation();
         if (sessions.length <= 1) {
             handleNewChat();
+            setSessions(prev => prev.filter(s => s.id !== sessionId));
             return;
         }
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
@@ -339,7 +371,7 @@ export default function Chatbot() {
 
     const ask = async (value?: string) => {
         const text = String(value ?? question).trim();
-        if (!text || isSending) return;
+        if (!text || isSending || messages.some(m => m.actionSubmitting)) return;
 
         const userMsgId = `u-${Date.now()}`;
         const botMsgId = `b-${Date.now()}`;
@@ -360,14 +392,17 @@ export default function Chatbot() {
             timestamp: formatTimeNow(),
         };
 
-        updateCurrentSessionMessages((prev) => [...prev, newUserMsg, newBotMsg]);
+        updateCurrentSessionMessages((prev) => [
+            ...prev.map(m => m.actionDraft && !m.actionConfirmed ? { ...m, actionDraft: undefined } : m),
+            newUserMsg, newBotMsg,
+        ]);
         setQuestion('');
         setIsSending(true);
 
         const recentHistory = messages
-            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .filter((m) => m.role === 'user' || (m.role === 'assistant' && !m.citations?.length && !m.actionDraft))
             .slice(-6)
-            .map((m) => ({ role: m.role, content: m.content }));
+            .map((m) => ({ role: m.role, content: m.content.slice(0, 480) }));
 
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
@@ -379,15 +414,16 @@ export default function Chatbot() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ question: text, history: recentHistory }),
+                body: JSON.stringify({ question: text, history: recentHistory, session_id: currentSession.id }),
                 signal: abortController.signal,
             });
 
             if (!response.ok || !response.body) {
                 // Fallback về API POST truyền thống nếu stream không được hỗ trợ
-                const fallbackRes: any = await apiPost('/chatbot/ask', {
+                const fallbackRes = await apiPost('/chatbot/ask', {
                     question: text,
                     history: recentHistory,
+                    session_id: currentSession.id,
                 });
                 const resData = fallbackRes?.data || {};
                 const payload = resData.data || {};
@@ -402,6 +438,8 @@ export default function Chatbot() {
                                   timings: resData.timings,
                                   citations: payload.citations,
                                   actionDraft: payload.actionDraft,
+                                  suggestions: payload.suggestions,
+                                  toolLabels: payload.items?.map((item: { label: string }) => item.label),
                                   isStreaming: false,
                               }
                             : m
@@ -452,6 +490,8 @@ export default function Chatbot() {
                                               timings: parsedData.timings,
                                               citations: parsedData.data?.citations,
                                               actionDraft: parsedData.data?.actionDraft,
+                                              suggestions: parsedData.data?.suggestions,
+                                              toolLabels: parsedData.data?.items?.map((item: { label: string }) => item.label),
                                           }
                                         : m
                                 )
@@ -482,6 +522,8 @@ export default function Chatbot() {
                                               timings: parsedData.timings,
                                               citations: parsedData.data?.citations,
                                               actionDraft: parsedData.data?.actionDraft,
+                                              suggestions: parsedData.data?.suggestions,
+                                              toolLabels: parsedData.data?.items?.map((item: { label: string }) => item.label),
                                               isStreaming: false,
                                           }
                                         : m
@@ -505,7 +547,8 @@ export default function Chatbot() {
                     } catch {}
                 }
             }
-        } catch (error: any) {
+        } catch (cause) {
+            const error = asApiError(cause);
             if (error.name === 'AbortError') {
                 updateCurrentSessionMessages((prev) =>
                     prev.map((m) =>
@@ -540,7 +583,7 @@ export default function Chatbot() {
             prev.map((m) => (m.id === messageId ? { ...m, actionSubmitting: true } : m))
         );
         try {
-            const res: any = await apiPost('/chatbot/action/confirm', { confirmation_token: token });
+            const res = await apiPost('/chatbot/action/confirm', { confirmation_token: token });
             updateCurrentSessionMessages((prev) =>
                 prev.map((m) =>
                     m.id === messageId
@@ -559,7 +602,8 @@ export default function Chatbot() {
                 timestamp: formatTimeNow(),
             };
             updateCurrentSessionMessages((prev) => [...prev, confirmationMsg]);
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             updateCurrentSessionMessages((prev) =>
                 prev.map((m) =>
                     m.id === messageId ? { ...m, actionSubmitting: false } : m
@@ -575,34 +619,35 @@ export default function Chatbot() {
     };
 
     return (
-        <div className="h-[calc(100vh-8rem)] overflow-hidden flex flex-col gap-2.5">
+        <div className="h-full min-h-[32rem] overflow-hidden flex flex-col gap-4">
             {/* Top Compact Header */}
-            <header className="shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-white border border-outline-variant/30 rounded-xl px-4 py-2.5 shadow-sm">
+            <header className="shrink-0 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between bg-white border border-outline-variant/30 rounded-xl px-4 py-2.5 shadow-sm">
                 <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-secondary/20 to-secondary/10 border border-secondary/30 text-secondary flex items-center justify-center shrink-0 shadow-sm">
                         <Bot size={22} className="text-secondary" />
                     </div>
                     <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                            <h1 className="text-base font-extrabold text-primary-container tracking-tight truncate">
-                                Trợ Lý Ảo Nhân Sự AI
+                            <h1 className="text-lg font-extrabold text-primary-container tracking-tight">
+                                {t('chatbot:title')}
                             </h1>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-secondary/10 text-secondary border border-secondary/20">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap bg-secondary/10 text-secondary border border-secondary/20">
                                 <ShieldCheck size={11} />
-                                Ollama AI (Air-Gapped)
+                                HRMS Agent
                             </span>
                         </div>
-                        <p className="text-xs text-outline font-medium truncate mt-0.5">
-                            Hỏi đáp tự nhiên • 100% On-Premises bảo mật nội bộ • Căn cứ dữ liệu MongoDB • Phân quyền Zero-Trust
+                        <p className="text-xs text-outline font-medium mt-0.5">
+                            {t('chatbot:subtitle')}
                         </p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {management && <PolicyLibrary />}
                     <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface/60 border border-outline-variant/30 text-xs">
                         <Bot size={13} className="text-secondary" />
                         <span className="font-semibold text-primary-container truncate max-w-[150px]">
-                            {serviceStatus.active_model || 'CSDL nội bộ'}
+                            {serviceStatus.active_model || t('chatbot:internal_database')}
                         </span>
                         {serviceStatus.status === 'ready' && (
                             <span className="w-2 h-2 rounded-full bg-emerald-500" title="Sẵn sàng" />
@@ -618,16 +663,16 @@ export default function Chatbot() {
                     <button
                         type="button"
                         onClick={handleNewChat}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-secondary text-white text-xs font-bold hover:bg-secondary/90 transition shadow-sm active:scale-95"
+                        className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg bg-secondary text-white text-xs font-bold hover:bg-secondary/90 transition shadow-sm active:scale-95"
                     >
                         <Plus size={15} />
-                        <span>Cuộc trò chuyện mới</span>
+                        <span>{t('chatbot:new_chat')}</span>
                     </button>
                 </div>
             </header>
 
             {/* Main Content: Sidebar + Chat Feed */}
-            <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-2.5 flex-1 min-h-0 overflow-hidden">
+            <div className="grid grid-cols-1 lg:grid-cols-[16rem_minmax(0,1fr)] gap-4 flex-1 min-h-0 overflow-hidden">
                 {/* Left Sidebar: Recent Sessions & Quick Prompt Library */}
                 <aside className="hidden lg:flex flex-col gap-2.5 min-h-0 overflow-hidden">
                     {/* Sessions List */}
@@ -635,7 +680,7 @@ export default function Chatbot() {
                         <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-primary-container">
                                 <History size={14} className="text-secondary" />
-                                <span>Lịch sử hội thoại</span>
+                                <span>{t('chatbot:chat_history')}</span>
                             </div>
                             <span className="text-[10px] text-outline font-semibold">
                                 {sessions.length} phiên
@@ -680,7 +725,7 @@ export default function Chatbot() {
 
                         {/* Category selector pills */}
                         <div className="flex flex-wrap gap-1 mb-2.5 shrink-0">
-                            {PROMPT_CATEGORIES.map((cat, idx) => (
+                            {categories.map((cat, idx) => (
                                 <button
                                     key={cat.name}
                                     type="button"
@@ -699,7 +744,7 @@ export default function Chatbot() {
 
                         {/* List of prompts in selected category */}
                         <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
-                            {PROMPT_CATEGORIES[activeCategoryIndex].prompts.map((prompt) => (
+                            {categories[activeCategoryIndex].prompts.map((prompt) => (
                                 <button
                                     key={prompt}
                                     type="button"
@@ -770,6 +815,8 @@ export default function Chatbot() {
                                             ) : (
                                                 <ReactMarkdown
                                                     remarkPlugins={[remarkGfm]}
+                                                    disallowedElements={['img', 'a']}
+                                                    unwrapDisallowed
                                                     components={{
                                                         p: ({ children }) => <p className="mb-2.5 last:mb-0 leading-relaxed">{children}</p>,
                                                         strong: ({ children }) => <strong className="font-extrabold text-primary-container">{children}</strong>,
@@ -816,7 +863,7 @@ export default function Chatbot() {
                                             <div className="mt-3 pt-3 border-t border-outline-variant/30 space-y-2">
                                                 <div className="flex items-center gap-1.5 text-xs font-bold text-secondary">
                                                     <BookOpen size={14} />
-                                                    <span>Tài liệu tham chiếu nội bộ đã phê duyệt:</span>
+                                                    <span>{t('chatbot:approved_citations')}</span>
                                                 </div>
                                                 <div className="grid grid-cols-1 gap-2">
                                                     {message.citations.map((c, cIdx) => (
@@ -824,7 +871,7 @@ export default function Chatbot() {
                                                             <div className="flex items-center justify-between font-bold text-primary-container">
                                                                 <span>{c.document_name} ({c.document_code})</span>
                                                                 <span className="text-[10px] text-outline font-medium">
-                                                                    v{c.version} • HL: {c.effective_date}
+                                                                    v{c.version} • {t('chatbot:effective_date_short')}: {c.effective_date}
                                                                 </span>
                                                             </div>
                                                             <div className="text-secondary font-semibold mt-1">{c.section_title}</div>
@@ -835,7 +882,22 @@ export default function Chatbot() {
                                             </div>
                                         )}
 
-                                        {/* Action Draft Card */}
+                                        {message.suggestions?.length && message === messages.at(-1) ? (
+                                            <div className="mt-3 flex flex-wrap gap-2">
+                                                {message.suggestions.map(suggestion => (
+                                                    <button key={suggestion} type="button" disabled={isSending}
+                                                        className="rounded-lg border border-secondary/30 px-3 py-2 text-xs font-semibold text-secondary hover:bg-secondary/10"
+                                                        onClick={() => void ask(suggestion)}>{suggestion}</button>
+                                                ))}
+                                            </div>
+                                        ) : null}
+                                        {message.toolLabels?.length && message.intent === 'personal_report' ? (
+                                            <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-secondary">
+                                                {message.toolLabels.map(label => (
+                                                    <span key={label} className="rounded-full bg-secondary/10 px-2.5 py-1">✓ {label}</span>
+                                                ))}
+                                            </div>
+                                        ) : null}
                                         {message.actionDraft && (
                                             <div className="mt-3.5 pt-3 border-t border-outline-variant/30">
                                                 <div className="bg-secondary/5 border border-secondary/30 rounded-xl p-3.5 shadow-xs">
@@ -846,11 +908,11 @@ export default function Chatbot() {
                                                         </div>
                                                         {message.actionConfirmed ? (
                                                             <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                                                                <Check size={12} /> Đã gửi thành công
+                                                                <Check size={12} /> {t('chatbot:submitted_success')}
                                                             </span>
                                                         ) : (
                                                             <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 flex items-center gap-1">
-                                                                Chờ xác nhận
+                                                                {t('chatbot:waiting_confirmation')}
                                                             </span>
                                                         )}
                                                     </div>
@@ -860,26 +922,34 @@ export default function Chatbot() {
                                                     </p>
 
                                                     <div className="flex items-center justify-between text-[11px] text-outline mb-3 pt-2 border-t border-outline-variant/20">
-                                                        <span>Cấp phê duyệt: <strong className="text-primary-container">{message.actionDraft.recipient}</strong></span>
-                                                        <span>Hạn xác nhận: <strong className="text-primary-container">{message.actionDraft.expires_in_minutes} phút</strong></span>
+                                                        <span>{t('chatbot:approver')} <strong className="text-primary-container">{message.actionDraft.recipient}</strong></span>
+                                                        <span>{t('chatbot:confirmation_deadline')} <strong className="text-primary-container">{message.actionDraft.expires_in_minutes} {t('chatbot:minutes')}</strong></span>
                                                     </div>
 
                                                     {!message.actionConfirmed && (
+                                                        <div className="mb-2 flex gap-4 text-xs font-semibold">
+                                                            <button type="button" disabled={isSending || message.actionSubmitting}
+                                                                onClick={() => { setQuestion('Đổi sang '); inputRef.current?.focus(); }}>Chỉnh sửa</button>
+                                                            <button type="button" className="text-red-600" disabled={isSending || message.actionSubmitting}
+                                                                onClick={() => void ask('Hủy bản nháp')}>Hủy bản nháp</button>
+                                                        </div>
+                                                    )}
+                                                    {!message.actionConfirmed && (
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleConfirmAction(message.id, message.actionDraft!.confirmation_token)}
-                                                            disabled={message.actionSubmitting}
+                                                            onClick={() => handleConfirmAction(message.id, message.actionDraft?.confirmation_token)}
+                                                            disabled={isSending || message.actionSubmitting}
                                                             className="w-full py-2.5 px-4 rounded-lg bg-secondary hover:bg-secondary/90 text-white text-xs font-bold transition flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 active:scale-98"
                                                         >
                                                             {message.actionSubmitting ? (
                                                                 <>
                                                                     <Loader2 size={14} className="animate-spin" />
-                                                                    Đang gửi đơn lên hệ thống...
+                                                                    {t('chatbot:submitting_request')}
                                                                 </>
                                                             ) : (
                                                                 <>
                                                                     <Send size={14} />
-                                                                    Xác nhận gửi đơn chính thức
+                                                                    {t('chatbot:confirm_send_request')}
                                                                 </>
                                                             )}
                                                         </button>
@@ -895,17 +965,17 @@ export default function Chatbot() {
                                                     type="button"
                                                     onClick={() => handleCopy(message.content, index)}
                                                     className="inline-flex items-center gap-1 hover:text-primary-container transition py-0.5 px-1.5 rounded hover:bg-surface"
-                                                    title="Sao chép nội dung"
+                                                    title={t('chatbot:copy_content')}
                                                 >
                                                     {copiedIndex === index ? (
                                                         <>
                                                             <Check size={12} className="text-emerald-600" />
-                                                            <span className="text-emerald-600 font-semibold">Đã sao chép!</span>
+                                                            <span className="text-emerald-600 font-semibold">{t('chatbot:copied')}</span>
                                                         </>
                                                     ) : (
                                                         <>
                                                             <Copy size={12} />
-                                                            <span>Sao chép</span>
+                                                            <span>{t('chatbot:copy')}</span>
                                                         </>
                                                     )}
                                                 </button>
@@ -920,10 +990,10 @@ export default function Chatbot() {
                                                             }
                                                         }}
                                                         className="inline-flex items-center gap-1 hover:text-primary-container transition py-0.5 px-1.5 rounded hover:bg-surface"
-                                                        title="Tạo lại phản hồi"
+                                                        title={t('chatbot:regenerate_response')}
                                                     >
                                                         <RotateCcw size={12} />
-                                                        <span>Thử lại</span>
+                                                        <span>{t('chatbot:retry')}</span>
                                                     </button>
                                                 )}
                                             </div>
@@ -946,6 +1016,7 @@ export default function Chatbot() {
                     <form onSubmit={handleSubmit} className="p-3 border-t border-outline-variant/20 bg-white shrink-0">
                         <div className="flex items-end gap-2 bg-slate-50/80 border border-outline-variant/40 rounded-xl p-1.5 focus-within:ring-2 focus-within:ring-secondary/20 focus-within:border-secondary transition">
                             <textarea
+                                ref={inputRef}
                                 value={question}
                                 onChange={(event) => setQuestion(event.target.value)}
                                 onKeyDown={(event) => {
@@ -954,7 +1025,7 @@ export default function Chatbot() {
                                         void ask();
                                     }
                                 }}
-                                placeholder="Hỏi bất kỳ điều gì: tra cứu chấm công, ngày phép, tính lương OT, soạn đơn nghỉ phép, quy chế công ty..."
+                                placeholder={t('chatbot:input_placeholder')}
                                 className="flex-1 min-h-[44px] max-h-28 bg-transparent px-3 py-2 text-sm font-medium text-primary-container resize-none focus:outline-none"
                                 maxLength={1000}
                                 rows={1}
@@ -964,17 +1035,17 @@ export default function Chatbot() {
                                 <button
                                     type="button"
                                     onClick={handleStopGenerating}
-                                    title="Dừng sinh phản hồi"
+                                    title={t('chatbot:stop_generating')}
                                     className="h-10 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shrink-0 shadow-sm"
                                 >
                                     <Square size={14} className="fill-current" />
-                                    <span>Dừng</span>
+                                    <span>{t('chatbot:stop_generating')}</span>
                                 </button>
                             ) : (
                                 <button
                                     type="submit"
                                     disabled={!canSend}
-                                    title="Gửi câu hỏi (Enter)"
+                                    title={t('chatbot:send_question')}
                                     className="h-10 w-10 rounded-lg bg-secondary text-white flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:bg-secondary/90 transition shrink-0 shadow-sm active:scale-95"
                                 >
                                     <Send size={18} />
@@ -985,9 +1056,9 @@ export default function Chatbot() {
                         <div className="flex items-center justify-between text-[11px] text-outline mt-2 px-1">
                             <span className="flex items-center gap-1">
                                 <ShieldCheck size={12} className="text-secondary" />
-                                Bảo mật On-Premises • Ràng buộc nghiêm ngặt RBAC
+                                {t('chatbot:security_disclaimer')}
                             </span>
-                            <span>{question.length}/1000 ký tự</span>
+                            <span>{t('chatbot:chars_count', { count: question.length })}</span>
                         </div>
                     </form>
                 </section>

@@ -19,6 +19,20 @@ function cleanExpiredNonces() {
 }
 
 /**
+ * Emulate Python json.dumps float serialization for cross-language HMAC verification.
+ * Python formats floats with |x| < 1e-4 in scientific notation with 2-digit exponent (e-05),
+ * whereas JavaScript JSON.stringify keeps decimal notation until 1e-6 and uses 1-digit exponent (e-5).
+ */
+function formatFloatPy(x) {
+    if (x === 0) return '0.0';
+    const abs = Math.abs(x);
+    if (abs < 1e-4) {
+        return x.toExponential().replace(/e([+-])(\d)$/, (_, sign, exp) => `e${sign}0${exp}`);
+    }
+    return String(x);
+}
+
+/**
  * Check if the payload contains valid PAD evidence structure
  */
 function hasPadEvidence(result) {
@@ -44,9 +58,8 @@ function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = cryp
         throw new Error('AI_ATTESTATION_SECRET is required to sign PAD evidence');
     }
 
-    const effectiveAction = (actionRequired && actionRequired !== 'none')
-        || (result.action_challenge?.required && result.action_challenge.required !== 'none')
-        || null;
+    const action = actionRequired || result.action_challenge?.required;
+    const effectiveAction = action && action !== 'none' ? action : null;
     const effectiveVerified = actionVerified !== null
         ? actionVerified
         : (result.action_challenge?.verified ?? false);
@@ -97,7 +110,7 @@ function verifyAiAttestation(attestation, payload, options = {}) {
 
     const secret = options.secret || env.aiAttestationSecret || process.env.AI_ATTESTATION_SECRET;
     if (!secret) {
-        if (process.env.NODE_ENV === 'production') {
+        if (process.env.NODE_ENV === 'production' || (payload.expected_action && payload.expected_action !== 'none')) {
             return { valid: false, reason: 'AI_ATTESTATION_SECRET is not configured on Attendance Service' };
         }
         // Dev warning fallback
@@ -165,7 +178,9 @@ function verifyAiAttestation(attestation, payload, options = {}) {
     }
 
     if (payload.expected_action && payload.expected_action !== 'none') {
-        const isActionPassed = attestation.action_verified === true || payload.action_verified === true;
+        const isActionPassed = attestation.action_required === payload.expected_action &&
+            attestation.action_verified === true && Boolean(attestation.challenge_token) &&
+            attestation.challenge_token === payload.challenge_token;
         if (!isActionPassed) {
             return { valid: false, reason: `Active action challenge '${payload.expected_action}' was not verified` };
         }
@@ -197,7 +212,26 @@ function verifyAiAttestation(attestation, payload, options = {}) {
         signaturesMatch = false;
     }
 
-    // Fallback: Check if claims were serialized with legacy ordering (nonce before device_id)
+    // Fallback 1: Python json.dumps float serialization (when signed directly by Python ai-service)
+    if (!signaturesMatch && Array.isArray(embedding)) {
+        try {
+            const pyEmbeddingJson = '[' + embedding.map(formatFloatPy).join(',') + ']';
+            const nodeEmbeddingJson = JSON.stringify(embedding);
+            const pyClaimsJson = JSON.stringify(claims).replace(nodeEmbeddingJson, () => pyEmbeddingJson);
+            const pyBodyHash = crypto.createHash('sha256').update(pyClaimsJson).digest('hex');
+            const pyExpectedSig = crypto.createHmac('sha256', secret)
+                .update(`${issued_at}:${pyBodyHash}`)
+                .digest('hex');
+            signaturesMatch = crypto.timingSafeEqual(
+                Buffer.from(signature, 'hex'),
+                Buffer.from(pyExpectedSig, 'hex')
+            );
+        } catch (_pyErr) {
+            signaturesMatch = false;
+        }
+    }
+
+    // Fallback 2: Check if claims were serialized with legacy ordering (nonce before device_id)
     if (!signaturesMatch) {
         const legacyClaims = {
             embedding,
@@ -219,6 +253,25 @@ function verifyAiAttestation(attestation, payload, options = {}) {
             );
         } catch (_legacyErr) {
             signaturesMatch = false;
+        }
+
+        // Fallback 3: Legacy ordering with Python float serialization
+        if (!signaturesMatch && Array.isArray(embedding)) {
+            try {
+                const pyEmbeddingJson = '[' + embedding.map(formatFloatPy).join(',') + ']';
+                const nodeEmbeddingJson = JSON.stringify(embedding);
+                const pyLegacyClaimsJson = JSON.stringify(legacyClaims).replace(nodeEmbeddingJson, () => pyEmbeddingJson);
+                const pyLegacyBodyHash = crypto.createHash('sha256').update(pyLegacyClaimsJson).digest('hex');
+                const pyLegacyExpectedSig = crypto.createHmac('sha256', secret)
+                    .update(`${issued_at}:${pyLegacyBodyHash}`)
+                    .digest('hex');
+                signaturesMatch = crypto.timingSafeEqual(
+                    Buffer.from(signature, 'hex'),
+                    Buffer.from(pyLegacyExpectedSig, 'hex')
+                );
+            } catch (_pyLegacyErr) {
+                signaturesMatch = false;
+            }
         }
     }
 

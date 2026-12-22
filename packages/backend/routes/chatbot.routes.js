@@ -6,6 +6,12 @@ const { chatbotLimiter } = require('../middlewares/rateLimit.middleware');
 const router = express.Router();
 
 router.use(authenticate);
+router.use('/policies', require('./chatbotPolicies.routes'));
+router.get('/alerts', authorize('Admin', 'HR', 'Manager'), require('../utils/asyncHandler')(async (req, res) => {
+    const data = await require('../services/hrAgent/management').inbox(req.user);
+    if (data.isForbidden) return res.status(403).json({ success: false, message: data.message });
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
+}));
 
 // Cho phép tất cả người dùng hợp lệ (Admin, HR, Manager và Employee) tra cứu
 router.post('/ask', chatbotLimiter, chatbotController.ask);

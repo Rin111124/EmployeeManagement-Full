@@ -5,18 +5,21 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 
-  --color-primary: #070235;
-  --color-primary-container: #1e1b4b;
-  --color-secondary: #4b41e1;
-  --color-secondary-container: #645efb;
+  --color-primary: #182e4b;
+  --color-primary-container: #102340;
+  --color-secondary: #215fe0;
+  --color-secondary-container: #1749b6;
 
-  --color-surface: #f7f9fb;
-  --color-surface-container: #eceef0;
-  --color-surface-container-low: #f2f4f6;
+  --color-surface: #f4f7fb;
+  --color-surface-container: #e6edf6;
+  --color-surface-container-low: #edf3fa;
   --color-surface-container-lowest: #ffffff;
 
-  --color-outline: #787680;
-  --color-outline-variant: #c8c5d0;
+  --color-outline: #536680;
+  --color-outline-variant: #aabbd0;
+
+  --shadow-sm: 0 1px 3px rgb(16 35 64 / 5%), 0 3px 12px rgb(16 35 64 / 2%);
+  --shadow-2xl: 0 16px 48px rgb(16 35 64 / 15%), 0 2px 8px rgb(16 35 64 / 5%);
 
   --radius-md: 0.25rem;
   --radius-lg: 0.5rem;
@@ -31,6 +34,189 @@
   body {
     @apply bg-surface text-primary font-sans antialiased;
   }
+
+  button:enabled {
+    cursor: pointer;
+  }
+
+  :is(button, a, [tabindex]):focus-visible {
+    outline: 3px solid #71a9ff;
+    outline-offset: 2px;
+  }
+
+  input, select, textarea {
+    max-width: 100%;
+    min-width: 0;
+    accent-color: var(--color-secondary);
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: #687991;
+    opacity: 1;
+  }
+}
+
+@layer components {
+  :root {
+    --rail-width: 14rem;
+  }
+
+  .rail-link {
+    @apply flex items-center h-10 gap-2 px-1 rounded-lg text-[13px] font-semibold whitespace-nowrap transition-colors;
+  }
+
+  .rail-rule {
+    display: none;
+  }
+
+  .portal-rail nav {
+    scrollbar-width: thin;
+    scrollbar-color: #49617f transparent;
+  }
+
+  @media (width < 80rem) {
+    .portal-rail nav {
+      scrollbar-width: none;
+    }
+
+    :root {
+      --rail-width: 4.25rem;
+    }
+
+    .portal-rail:is(:hover, :has(:focus-visible)) {
+      width: 14rem;
+      box-shadow: 8px 0 28px rgb(16 35 64 / 16%);
+    }
+
+    .portal-rail:not(:hover, :has(:focus-visible)) .rail-label {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      overflow: hidden;
+    }
+
+    .portal-rail:not(:hover, :has(:focus-visible)) .rail-rule {
+      display: block;
+    }
+
+    .rail-caption {
+      height: 0.875rem;
+    }
+  }
+
+  @media (height < 58rem) {
+    .portal-rail nav {
+      @apply space-y-1 py-1;
+    }
+
+    .rail-link {
+      height: 2.125rem;
+    }
+  }
+
+  @media (height < 52rem) {
+    .portal-rail nav .rail-caption {
+      height: 1rem;
+      margin-bottom: 0;
+    }
+
+    .rail-link {
+      height: 2rem;
+    }
+  }
+}
+
+/* Shared field and table styles keep local validation and status colors. */
+:is(form, .portal-main) :is(input, textarea, select).border:not([aria-invalid="true"], [class*="border-rose"], [class*="border-red"]) {
+  border-color: #cbd6e4;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 2px rgb(16 35 64 / 4%);
+}
+
+:is(form, .portal-main) :is(input, textarea, select).border:enabled:focus {
+  outline: 2px solid transparent;
+  border-color: var(--color-secondary);
+  box-shadow: 0 0 0 3px rgb(33 95 224 / 14%);
+}
+
+:is(form, .portal-main) label.uppercase {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--color-primary);
+}
+
+.portal-main table {
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-main thead tr.bg-surface,
+.portal-main thead tr[class*="bg-surface/"] {
+  background-color: var(--color-surface);
+}
+
+.portal-main thead th.text-outline {
+  color: #465b76;
+  font-size: 0.6875rem;
+  letter-spacing: .055em;
+  line-height: 1.5;
+  font-weight: 700;
+}
+
+.portal-main tbody.divide-y > tr {
+  border-color: #e7edf5;
+}
+
+@media (40rem <= width < 74rem) {
+  /* Keep the employee visible while scrolling across a wide record. */
+  .records-table :is(th, td):first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: white;
+    box-shadow: 1px 0 #dce5f0, 5px 0 8px rgb(16 35 64 / 4%);
+  }
+
+  .records-table th:first-child:not([colspan]) {
+    background-color: var(--color-surface);
+  }
+}
+
+.portal-main tbody tr:hover,
+.records-table tbody tr:hover td:first-child:not([colspan]) {
+  background-color: #f3f7ff;
+}
+
+.portal-main td :is(.bg-emerald-50, .bg-emerald-100).text-emerald-600 {
+  color: var(--color-emerald-800);
+}
+
+.portal-main td :is(.bg-amber-50, .bg-amber-100).text-amber-600 {
+  color: var(--color-amber-800);
+}
+
+.portal-main td span.uppercase.rounded-full {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  text-transform: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.5;
+}
+
+.portal-main h1 + p.italic {
+  font-style: normal;
+}
+
+[id^="toast-"] {
+  max-width: min(25rem, 90vw);
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  line-height: 1.55;
 }
 
 /* Print Styles */

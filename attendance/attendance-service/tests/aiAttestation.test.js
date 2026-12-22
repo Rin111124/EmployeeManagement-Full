@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.NODE_ENV = 'test';
+
 const { describe, test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -205,4 +207,56 @@ describe('Biometric AI Attestation & Anti-Spoofing', () => {
             embedding: Array(512).fill(0.1),
         }), true);
     });
+
+    test('validates Python json.dumps float serialization with scientific notation components', () => {
+        const crypto = require('crypto');
+        const embedding = Array(512).fill(0.05);
+        embedding[10] = 0.000038789105019532144; // small float that triggers e-05 in Python
+        embedding[20] = -0.00001234567890123456;
+
+        // Python json.dumps format emulation
+        const pyEmbJson = '[' + embedding.map(x => {
+            if (x === 0) return '0.0';
+            const abs = Math.abs(x);
+            if (abs < 1e-4) return x.toExponential().replace(/e([+-])(\d)$/, (_, s, e) => `e${s}0${e}`);
+            return String(x);
+        }).join(',') + ']';
+
+        const nonce = crypto.randomUUID();
+        const now = Date.now();
+        const pyClaimsJson = `{"embedding":${pyEmbJson},"is_live":true,"liveness_score":0.95,"device_id":"CAM-039","challenge_token":"token-123","nonce":"${nonce}"}`;
+        const pyBodyHash = crypto.createHash('sha256').update(pyClaimsJson).digest('hex');
+        const pySig = crypto.createHmac('sha256', TEST_SECRET).update(`${now}:${pyBodyHash}`).digest('hex');
+
+        const attestation = {
+            issued_at: now,
+            nonce,
+            signature: pySig,
+            device_id: 'CAM-039',
+            challenge_token: 'token-123',
+        };
+        const payload = {
+            embedding,
+            is_live: true,
+            liveness_score: 0.95,
+            device_id: 'CAM-039',
+            challenge_token: 'token-123',
+            ai_attestation: attestation,
+        };
+
+        const check = verifyAiAttestation(attestation, payload, { secret: TEST_SECRET });
+        assert.equal(check.valid, true);
+    });
+});
+
+test('Only the requested action verified by AI satisfies an active challenge', () => {
+    const result = { embedding: Array(512).fill(0.02), is_live: true, liveness_score: 0.97,
+        liveness: { method: 'rgb-pad-model' } };
+    for (const [action, verified, expected] of [['turn_left', false, false], ['nod', true, false], ['turn_left', true, true]]) {
+        const token = createAiAttestation(result, TEST_SECRET, Date.now(), undefined, 'cam', 'challenge', action, verified);
+        assert.equal(token.action_required, action);
+        const payload = { ...result, device_id: 'cam', challenge_token: 'challenge', expected_action: 'turn_left',
+            action_verified: true };
+        assert.equal(verifyAiAttestation(token, payload, { secret: TEST_SECRET }).valid, expected);
+    }
 });

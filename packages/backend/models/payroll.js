@@ -91,6 +91,7 @@ const payrollSchema = new Schema(
             ref: 'User',
             default: null,
         },
+        applied_adjustments: { type: [Schema.Types.Mixed], default: undefined },
         calculation_details: {
             type: Schema.Types.Mixed,
             default: {},
@@ -101,6 +102,13 @@ const payrollSchema = new Schema(
         collection: 'payroll',
     }
 );
+
+// Protect historical payroll records created before masking was enforced.
+payrollSchema.post(/^find/, function redactLegacyPayout(result) {
+    for (const row of Array.isArray(result) ? result : [result]) {
+        if (row?.calculation_details?.bank_payout) delete row.calculation_details.bank_payout.account_number_decrypted;
+    }
+});
 
 payrollSchema.index({ employee_id: 1, month: 1, year: 1 }, { unique: true });
 

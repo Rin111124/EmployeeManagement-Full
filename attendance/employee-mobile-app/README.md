@@ -10,7 +10,7 @@ npm install --legacy-peer-deps
 npm start
 ```
 
-Hoặc từ thư mục gốc dự án:
+Từ thư mục gốc dự án có thể chạy lệnh sau trong một terminal riêng.
 
 ```bash
 npm run dev:employee-mobile
@@ -18,7 +18,9 @@ npm run dev:employee-mobile
 
 ## Cấu hình API Endpoint
 
-Tạo file `.env` từ `.env.example` và cấu hình biến môi trường:
+Quét mã QR ở cổng 8085 bằng Expo Go trên điện thoại cùng mạng Wi-Fi với máy tính. Mặc định app tìm API ở cổng 5000 của máy chạy Expo. Lệnh `npm run android` trong thư mục app cũng chạy Expo Go trên LAN.
+
+Khi dùng máy chủ riêng, tạo file `.env` từ `.env.example` và cấu hình biến môi trường.
 
 ```env
 # Cho môi trường Development (Expo Go trên mạng LAN nội bộ):

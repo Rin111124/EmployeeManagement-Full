@@ -4,7 +4,7 @@
  * scripts/backup/backup-encrypted-mongo.mjs
  *
  * Automated, Cross-Platform Encrypted MongoDB Backup Utility.
- * - Dumps MongoDB collections to compressed JSON archive
+ * - Dumps MongoDB collections to a versioned archive with BSON documents and index definitions
  * - Encrypts the archive using AES-256-GCM
  * - Computes SHA-256 checksum for integrity verification
  *
@@ -13,6 +13,7 @@
  */
 
 import fs from 'fs';
+import { pathToFileURL } from 'node:url';
 import path from 'path';
 import crypto from 'crypto';
 import { createRequire } from 'module';
@@ -28,8 +29,6 @@ const mongoose = (() => {
     }
 })();
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/employee_management';
-
 async function performBackup(targetUri = null) {
     const mongoUri = targetUri || process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/employee_management';
     const key = deriveBackupKey();
@@ -40,7 +39,7 @@ async function performBackup(targetUri = null) {
         fs.mkdirSync(outDir, { recursive: true });
     }
 
-    console.log(`[BACKUP] Connecting to MongoDB: ${mongoUri}`);
+    console.log('[BACKUP] Connecting to MongoDB');
     await mongoose.connect(mongoUri);
 
     try {
@@ -48,18 +47,27 @@ async function performBackup(targetUri = null) {
         console.log(`[BACKUP] Found ${collections.length} collections.`);
 
         const backupData = {
-            version: '1.0',
+            version: '2.0',
             timestamp: new Date().toISOString(),
             database: mongoose.connection.db.databaseName,
-            collections: {},
+            collections: Object.create(null),
+            indexes: Object.create(null),
         };
 
         for (const col of collections) {
             const name = col.name;
             if (name.startsWith('system.')) continue;
 
-            const docs = await mongoose.connection.db.collection(name).find({}).toArray();
+            if (col.type !== 'collection') throw new Error('Unsupported collection type: ' + col.type);
+            const collection = mongoose.connection.db.collection(name);
+            const docs = [];
+            for await (const doc of collection.find({}, { promoteValues: false })) {
+                docs.push(mongoose.mongo.BSON.serialize(doc).toString('base64'));
+            }
             backupData.collections[name] = docs;
+            backupData.indexes[name] = (await collection.indexes())
+                .filter(index => index.name !== '_id_')
+                .map(({ v, ns, ...spec }) => spec);
             console.log(`[BACKUP]   - ${name}: ${docs.length} documents`);
         }
 
@@ -100,7 +108,7 @@ async function performBackup(targetUri = null) {
     }
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     performBackup().catch((err) => {
         console.error('[BACKUP] âŒ Backup failed:', err);
         process.exit(1);

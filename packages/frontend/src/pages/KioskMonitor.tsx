@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import type { Device } from '@/services/device.service';
+import { asApiError } from '@/lib/apiError';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { io, Socket } from 'socket.io-client';
 import { ArrowLeft, Camera, CircleDot, Monitor, RefreshCw, WifiOff, Play, Square, Sparkles } from 'lucide-react';
 import { API_BASE } from '../lib/api';
@@ -34,6 +37,7 @@ function formatTime(value?: string) {
 }
 
 export default function KioskMonitor() {
+  const { t } = useTranslation();
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { data: devices } = useDevices();
@@ -44,11 +48,17 @@ export default function KioskMonitor() {
   const [isTriggering, setIsTriggering] = useState(false);
   const [activeStreamingDevice, setActiveStreamingDevice] = useState<{ id: string; name: string } | null>(null);
 
-  const deviceList = Array.isArray(devices) ? devices : (Array.isArray(devices?.data) ? devices.data : []);
+  const deviceList = useMemo<Device[]>(
+    () => Array.isArray(devices) ? devices : (Array.isArray(devices?.data) ? devices.data : []),
+    [devices],
+  );
   const device = useMemo(
-    () => deviceList.find((item: any) => (item._id || item.id) === id || item.device_id === id),
+    () => deviceList.find((item) => (item._id || item.id) === id || item.device_id === id),
     [deviceList, id],
   );
+
+  const deviceRef = useRef(device);
+  deviceRef.current = device;
 
   useEffect(() => {
     if (!id) return;
@@ -70,25 +80,26 @@ export default function KioskMonitor() {
 
     socket.on('connect_error', (error) => {
       setSocketState('offline');
-      setLastError(error.message || 'Không kết nối được WebSocket');
+      setLastError(error.message || t('kiosk:socket_error'));
     });
 
-    socket.on('kiosk:error', (error: any) => {
-      setLastError(error?.message || 'Bạn không có quyền xem stream camera kiosk.');
+    socket.on('kiosk:error', (error: { message?: string }) => {
+      setLastError(error?.message || t('kiosk:kiosk_permission_error'));
     });
 
     socket.on('kiosk:frame', (payload: KioskFrame) => {
       if (!payload) return;
 
-      const currentDeviceId = device?._id || device?.id || id;
-      const currentTerminalId = device?.device_id || '';
-      const currentDeviceName = device?.device_name || '';
+      const currentDev = deviceRef.current;
+      const currentDeviceId = currentDev?._id || currentDev?.id || id;
+      const currentTerminalId = currentDev?.device_id || '';
+      const currentDeviceName = currentDev?.device_name || '';
 
       const isCurrent =
         payload.device_id === currentDeviceId ||
         payload.device_id === id ||
         (payload.terminal_id && (payload.terminal_id === currentTerminalId || payload.terminal_id === id)) ||
-        (payload.device_name && payload.device_name === currentDeviceName);
+        (payload.device_name && currentDeviceName && payload.device_name === currentDeviceName);
 
       if (isCurrent) {
         setFrame(payload);
@@ -104,7 +115,7 @@ export default function KioskMonitor() {
       socket.emit('kiosk:leave', { deviceId: id });
       socket.disconnect();
     };
-  }, [id, device]);
+  }, [id, t]);
 
   useEffect(() => {
     if (!id) return;
@@ -117,7 +128,7 @@ export default function KioskMonitor() {
         if (!cancelled && latestFrame) {
           setFrame(latestFrame);
         }
-      } catch (_error) {
+      } catch {
         // Socket remains the primary path; polling is a quiet fallback.
       }
     };
@@ -130,19 +141,20 @@ export default function KioskMonitor() {
     };
   }, [id]);
 
-  const handleSimulateSingleFrame = async () => {
+  const handleSimulateSingleFrame = useCallback(async () => {
     setIsTriggering(true);
     try {
       const res = await deviceService.simulateFrame(id);
       if (res?.data) {
         setFrame(res.data);
       }
-    } catch (err: any) {
-      setLastError('Không thể tạo frame: ' + (err.message || 'Lỗi'));
+    } catch (cause) {
+        const err = asApiError(cause);
+      setLastError(t('kiosk:failed_generate_frame') + (err.message || 'Lỗi'));
     } finally {
       setIsTriggering(false);
     }
-  };
+  }, [id, t]);
 
   useEffect(() => {
     if (!isSimulating || !id) return;
@@ -151,7 +163,7 @@ export default function KioskMonitor() {
       deviceService.simulateFrame(id).catch(() => {});
     }, 2000);
     return () => clearInterval(timer);
-  }, [isSimulating, id]);
+  }, [isSimulating, id, handleSimulateSingleFrame]);
 
   const isLive = frame && Date.now() - new Date(frame.received_at).getTime() < 8000;
 
@@ -168,19 +180,19 @@ export default function KioskMonitor() {
             </div>
             <div>
               <h1 className="text-2xl font-black uppercase tracking-tight">{device?.device_name || frame?.device_name || 'Kiosk Monitor'}</h1>
-              <p className="text-sm font-medium text-slate-400">{device?.location || frame?.location || 'Đang chờ thông tin thiết bị'}</p>
+              <p className="text-sm font-medium text-slate-400">{device?.location || frame?.location || t('kiosk:waiting_device_info')}</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 font-bold uppercase tracking-wider hidden sm:inline">Trạm:</span>
+              <span className="text-xs text-slate-400 font-bold uppercase tracking-wider hidden sm:inline">{t('kiosk:terminal_label')}</span>
               <select
                 value={device?._id || device?.id || id}
                 onChange={(e) => navigate(`/devices/${e.target.value}/kiosk`)}
                 className="bg-slate-900 border border-white/20 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-cyan-400"
               >
-                {deviceList.map((d: any) => {
+                {deviceList.map((d) => {
                   const dId = d._id || d.id;
                   const isOnline = activeStreamingDevice?.id === dId || activeStreamingDevice?.name === d.device_name;
                   return (
@@ -196,13 +208,13 @@ export default function KioskMonitor() {
               socketState === 'connected' ? 'bg-emerald-400/10 text-emerald-300' : 'bg-rose-400/10 text-rose-300'
             }`}>
               {socketState === 'connected' ? <CircleDot size={16} /> : <WifiOff size={16} />}
-              {socketState === 'connected' ? 'Socket online' : 'Socket offline'}
+              {socketState === 'connected' ? t('kiosk:socket_online') : t('kiosk:socket_offline')}
             </div>
             <div className={`flex items-center gap-2 rounded-full px-4 py-2 text-xs font-black uppercase tracking-widest ${
               isLive ? 'bg-red-500 text-white' : 'bg-slate-800 text-slate-300'
             }`}>
               <CircleDot size={16} />
-              {isLive ? 'Live' : 'Waiting'}
+              {isLive ? t('kiosk:live') : t('kiosk:waiting')}
             </div>
           </div>
         </div>
@@ -216,14 +228,14 @@ export default function KioskMonitor() {
               <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
             </span>
             <span className="font-bold">
-              Phát hiện luồng video trực tiếp từ trạm: <strong className="text-white underline">{activeStreamingDevice.name}</strong>
+              {t('kiosk:detected_stream')} <strong className="text-white underline">{activeStreamingDevice.name}</strong>
             </span>
           </div>
           <button
             onClick={() => navigate(`/devices/${activeStreamingDevice.id}/kiosk`)}
             className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2 rounded-xl uppercase tracking-wider text-[11px] transition-all shadow-md active:scale-95"
           >
-            Chuyển sang xem ngay
+            {t('kiosk:switch_stream_now')}
           </button>
         </div>
       )}
@@ -237,9 +249,9 @@ export default function KioskMonitor() {
               <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-slate-900 text-slate-500 p-6">
                 <Camera size={64} className="text-slate-600 animate-pulse" />
                 <div className="text-center space-y-1">
-                  <p className="text-lg font-black uppercase text-slate-300">Chưa có luồng camera</p>
+                  <p className="text-lg font-black uppercase text-slate-300">{t('kiosk:no_camera_stream')}</p>
                   <p className="text-xs text-slate-400 max-w-md">
-                    Trạm này chưa phát tín hiệu hình ảnh. Bạn có thể mở ứng dụng Kiosk trên điện thoại/máy tính bảng hoặc dùng tính năng mô phỏng bên phải.
+                    {t('kiosk:no_stream_hint')}
                   </p>
                   {activeStreamingDevice && activeStreamingDevice.id !== id && activeStreamingDevice.name !== device?.device_name && (
                     <div className="pt-3">
@@ -247,7 +259,7 @@ export default function KioskMonitor() {
                         onClick={() => navigate(`/devices/${activeStreamingDevice.id}/kiosk`)}
                         className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl font-black text-xs uppercase tracking-wider transition-all shadow-lg active:scale-95"
                       >
-                        Chuyển sang xem trạm {activeStreamingDevice.name} đang phát
+                        {t('kiosk:switch_stream_to', { name: activeStreamingDevice.name })}
                       </button>
                     </div>
                   )}
@@ -268,31 +280,31 @@ export default function KioskMonitor() {
 
         <aside className="space-y-4">
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-            <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-slate-400">Thông tin kiosk</h2>
+            <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-slate-400">{t('kiosk:kiosk_info')}</h2>
             <dl className="space-y-3 text-sm">
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Thiết bị</dt>
+                <dt className="text-slate-500">{t('kiosk:device')}</dt>
                 <dd className="font-bold text-right">{device?.device_name || frame?.device_name || '--'}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Vị trí</dt>
+                <dt className="text-slate-500">{t('kiosk:location')}</dt>
                 <dd className="font-bold text-right">{device?.location || frame?.location || '--'}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Trạng thái</dt>
+                <dt className="text-slate-500">{t('kiosk:status')}</dt>
                 <dd className="font-bold text-right">{device?.status || '--'}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500">Frame cuối</dt>
+                <dt className="text-slate-500">{t('kiosk:last_frame')}</dt>
                 <dd className="font-bold text-right">{formatTime(frame?.captured_at)}</dd>
               </div>
             </dl>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-            <h2 className="mb-3 text-sm font-black uppercase tracking-widest text-slate-400">Kiểm thử Stream</h2>
+            <h2 className="mb-3 text-sm font-black uppercase tracking-widest text-slate-400">{t('kiosk:stream_testing')}</h2>
             <p className="text-xs leading-5 text-slate-400 mb-4">
-              Mô phỏng tín hiệu hình ảnh trực tiếp từ camera trạm Kiosk để kiểm thử độ trễ và giao diện giám sát:
+              {t('kiosk:stream_testing_desc')}
             </p>
             <div className="space-y-2">
               <button
@@ -301,26 +313,26 @@ export default function KioskMonitor() {
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 px-4 py-2.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20 transition-all active:scale-95 disabled:opacity-50"
               >
                 <Sparkles size={16} />
-                {isTriggering ? 'Đang gửi...' : 'Tạo 1 Frame mô phỏng'}
+                {isTriggering ? t('kiosk:sending') : t('kiosk:simulate_single_frame')}
               </button>
               <button
                 onClick={() => setIsSimulating(!isSimulating)}
                 className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all active:scale-95 ${
-                  isSimulating 
-                    ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300 hover:bg-rose-500/30' 
+                  isSimulating
+                    ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300 hover:bg-rose-500/30'
                     : 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
                 }`}
               >
                 {isSimulating ? <Square size={16} /> : <Play size={16} />}
-                {isSimulating ? 'Dừng Stream mô phỏng' : 'Bật Stream mô phỏng (2s/frame)'}
+                {isSimulating ? t('kiosk:stop_stream_simulation') : t('kiosk:start_stream_simulation')}
               </button>
             </div>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-            <h2 className="mb-3 text-sm font-black uppercase tracking-widest text-slate-400">Kết nối</h2>
+            <h2 className="mb-3 text-sm font-black uppercase tracking-widest text-slate-400">{t('kiosk:connection')}</h2>
             <p className="text-sm leading-6 text-slate-300">
-              Stream dùng Socket.IO snapshot nội bộ. Thiết bị phải được approve, có token, và đang mở màn hình kiosk mobile.
+              {t('kiosk:connection_desc')}
             </p>
             {lastError && <p className="mt-3 rounded-xl bg-rose-500/10 p-3 text-sm font-bold text-rose-300">{lastError}</p>}
             <button
@@ -328,7 +340,7 @@ export default function KioskMonitor() {
               className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-black uppercase tracking-widest text-slate-950 hover:bg-cyan-200"
             >
               <RefreshCw size={16} />
-              Tải lại stream
+              {t('kiosk:reload_stream')}
             </button>
           </div>
         </aside>

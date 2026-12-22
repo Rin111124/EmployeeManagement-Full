@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, Modal, FlatList, TextInput, ActivityIndicator } from 'react-native';
 import { User, Search, X, ChevronRight, Fingerprint } from 'lucide-react-native';
-import { Theme, Glows } from '../../theme/theme';
+import { Theme } from '../../theme/theme';
 import { deviceApi } from '../../services/api';
 
 const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
@@ -98,7 +98,7 @@ export default function EmployeeRegistrationModal({ visible, onClose, onSelectEm
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerTitle}>
-              <Fingerprint color={Theme.colors.green?.container || '#34FF8D'} size={24} />
+              <Fingerprint color={Theme.colors.green?.container || '#65E3B0'} size={24} />
               <Text style={styles.headerText}>CHỌN NHÂN VIÊN</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -128,7 +128,7 @@ export default function EmployeeRegistrationModal({ visible, onClose, onSelectEm
           {/* List */}
           {loading ? (
             <View style={styles.loadingContainer}>
-              <ActivityIndicator color={Theme.colors.green?.container || '#34FF8D'} size="large" />
+              <ActivityIndicator color={Theme.colors.green?.container || '#65E3B0'} size="large" />
               <Text style={styles.loadingText}>Đang tải danh sách...</Text>
             </View>
           ) : (
@@ -143,7 +143,7 @@ export default function EmployeeRegistrationModal({ visible, onClose, onSelectEm
                     {searchQuery ? 'Không tìm thấy nhân viên' : 'Tất cả đã được đăng ký'}
                   </Text>
                   <TouchableOpacity onPress={fetchEmployees} style={{ marginTop: 20 }}>
-                    <Text style={{ color: Theme.colors.green?.container || '#34FF8D', textDecorationLine: 'underline' }}>Thử tải lại</Text>
+                    <Text style={{ color: Theme.colors.green?.container || '#65E3B0', textDecorationLine: 'underline' }}>Thử tải lại</Text>
                   </TouchableOpacity>
                 </View>
               }
@@ -162,19 +162,19 @@ export default function EmployeeRegistrationModal({ visible, onClose, onSelectEm
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+    backgroundColor: 'rgba(2, 11, 29, 0.76)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   modalContent: {
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 540,
     height: '80%',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0C1D36',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-    borderRadius: 24,
+    borderColor: 'rgba(128, 183, 255, 0.3)',
+    borderRadius: 18,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
@@ -186,41 +186,44 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 20,
+    padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: '#102B50',
   },
   headerTitle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+    flex: 1,
   },
   headerText: {
     color: '#F8FAFC',
     fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontWeight: '700',
+    letterSpacing: 0.1,
+    flexShrink: 1,
   },
   closeBtn: {
-    padding: 6,
+    padding: 9,
     borderRadius: 12,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
   },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E293B',
+    backgroundColor: '#19385E',
     margin: 16,
     paddingHorizontal: 16,
     height: 48,
-    borderRadius: 14,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: '#426081',
   },
   searchInput: {
     flex: 1,
     color: '#F8FAFC',
-    fontSize: 14,
+    fontSize: 15,
     marginLeft: 10,
   },
   listContent: {
@@ -249,17 +252,17 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    backgroundColor: 'rgba(128, 183, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   employeeName: {
     color: '#F8FAFC',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   employeeId: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 12,
     marginTop: 2,
   },
@@ -270,7 +273,7 @@ const styles = StyleSheet.create({
     gap: 20,
   },
   loadingText: {
-    color: '#34FF8D',
+    color: '#65E3B0',
     fontSize: 12,
   },
   emptyContainer: {
@@ -278,9 +281,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   emptyText: {
-    color: '#8E8E9F',
+    color: '#BED0E6',
     fontSize: 14,
     textAlign: 'center',
+    lineHeight: 20,
   },
   footer: {
     padding: 15,

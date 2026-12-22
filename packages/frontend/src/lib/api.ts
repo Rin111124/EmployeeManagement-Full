@@ -1,3 +1,4 @@
+import type { ApiError, ValidationDetail } from './apiError';
 const rawBase =
     (import.meta.env.VITE_API_BASE as string) ||
     (import.meta.env.VITE_API_URL as string) ||
@@ -25,7 +26,9 @@ async function request(path: string, opts: RequestInit = {}) {
         headers,
     };
 
-    if (init.body && typeof init.body !== 'string') {
+    if (init.body instanceof FormData) {
+        delete headers['Content-Type'];
+    } else if (init.body && typeof init.body !== 'string') {
         init.body = JSON.stringify(init.body);
     }
 
@@ -39,7 +42,7 @@ async function request(path: string, opts: RequestInit = {}) {
     }
 
     const text = await res.text();
-    let data: any = null;
+    let data = null;
     if (text) {
         try {
             data = JSON.parse(text);
@@ -49,9 +52,24 @@ async function request(path: string, opts: RequestInit = {}) {
     }
 
     if (!res.ok) {
-        const message = (data && typeof data === 'object' && data.message) || (typeof data === 'string' && data) || res.statusText || 'Request failed';
-        const err: any = new Error(message);
-        err.response = typeof data === 'object' ? data : { message: data };
+        const payload = typeof data === 'object' && data !== null ? data : { message: data };
+        let message = payload.message || (typeof data === 'string' && data) || res.statusText || 'Request failed';
+        if (Array.isArray(payload.details) && payload.details.length > 0) {
+            const detailStr = payload.details
+                .map((d: ValidationDetail) => (d.message ? `${d.field ? d.field + ': ' : ''}${d.message}` : String(d)))
+                .join(', ');
+            message = `${message}: ${detailStr}`;
+        }
+        const err: ApiError = new Error(message);
+        err.response = {
+            ...payload,
+            data: payload,
+            details: payload.details,
+            status: res.status,
+            statusText: res.statusText,
+        };
+        err.data = payload;
+        err.details = payload.details;
         err.status = res.status;
         throw err;
     }

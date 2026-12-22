@@ -651,17 +651,17 @@ export default function ChatRoomModal({
   const renderStatusIcon = (status) => {
     switch (status) {
       case 'pending':
-        return <Clock size={12} color="#94A3B8" />;
+        return <Clock size={12} color="#64748B" />;
       case 'sent':
-        return <Check size={13} color="#94A3B8" />;
+        return <Check size={13} color="#64748B" />;
       case 'delivered':
-        return <CheckCheck size={13} color="#94A3B8" />;
+        return <CheckCheck size={13} color="#64748B" />;
       case 'read':
         return <CheckCheck size={13} color={colors.primary} />;
       case 'failed':
         return <AlertCircle size={13} color="#EF4444" />;
       default:
-        return <Check size={13} color="#94A3B8" />;
+        return <Check size={13} color="#64748B" />;
     }
   };
 
@@ -771,13 +771,13 @@ export default function ChatRoomModal({
               onPress={() => setActiveReactionMsgId(isReactionOpen ? null : item._id)}
               style={styles.actionIconBtn}
             >
-              <Smile size={14} color="#94A3B8" />
+              <Smile size={14} color="#64748B" />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setReplyingTo(item)}
               style={styles.actionIconBtn}
             >
-              <CornerUpLeft size={14} color="#94A3B8" />
+              <CornerUpLeft size={14} color="#64748B" />
             </TouchableOpacity>
           </View>
         </View>
@@ -878,7 +878,7 @@ export default function ChatRoomModal({
                 <TextInput
                   style={styles.searchInput}
                   placeholder="Tìm kiếm nội dung tin nhắn..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor="#64748B"
                   value={searchQuery}
                   onChangeText={setSearchQuery}
                   onSubmitEditing={handleSearch}
@@ -1008,7 +1008,7 @@ export default function ChatRoomModal({
               <TextInput
                 style={styles.textInput}
                 placeholder="Nhập tin nhắn..."
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor="#64748B"
                 value={inputText}
                 onChangeText={handleInputChange}
                 multiline
@@ -1214,7 +1214,7 @@ export default function ChatRoomModal({
                 value={groupTitleDraft}
                 onChangeText={setGroupTitleDraft}
                 placeholder="Nhập tên mới của nhóm..."
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor="#64748B"
               />
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <TouchableOpacity
@@ -1259,14 +1259,15 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   header: {
-    height: 60,
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#EDE8F7',
+    borderBottomColor: '#DBE4F0',
     gap: 10,
+    minHeight: 62,
+    paddingVertical: 8,
   },
   backBtn: {
     padding: 6,
@@ -1276,7 +1277,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1357,7 +1358,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     marginVertical: 4,
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
     borderRadius: 16,
   },
   loadMoreText: {
@@ -1436,7 +1437,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#E0E7FF',
+    backgroundColor: '#DFECFF',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
@@ -1493,8 +1494,8 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
   },
   messageText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 15,
+    lineHeight: 22,
   },
   messageTextMine: {
     color: '#FFFFFF',
@@ -1516,7 +1517,7 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.75)',
   },
   timeTextOther: {
-    color: '#94A3B8',
+    color: '#64748B',
   },
   statusWrap: {
     marginLeft: 2,
@@ -1558,7 +1559,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   reactionBtnActive: {
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
   },
   reactionBtnEmoji: {
     fontSize: 18,
@@ -1592,7 +1593,7 @@ const styles = StyleSheet.create({
   },
   reactionPillActive: {
     borderColor: colors.primary,
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
   },
   pillEmoji: {
     fontSize: 12,
@@ -1617,7 +1618,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   typingDots: {
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 4,
@@ -1660,21 +1661,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#EDE8F7',
+    borderTopColor: '#DBE4F0',
     gap: 8,
   },
   textInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 46,
     maxHeight: 120,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderRadius: 15,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    fontSize: 14,
+    fontSize: 15,
     color: colors.text,
+    borderColor: '#C6D3E4',
+    borderWidth: 1,
   },
   sendBtn: {
     width: 40,
@@ -1726,7 +1729,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 10,
@@ -1761,7 +1764,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1812,12 +1815,12 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   colleagueSelectedRow: {
-    backgroundColor: '#EDE8F7',
+    backgroundColor: '#DBE4F0',
   },
   emptyColleaguesText: {
     textAlign: 'center',
     paddingVertical: 20,
-    color: '#94A3B8',
+    color: '#64748B',
   },
   confirmAddBtn: {
     backgroundColor: colors.primary,

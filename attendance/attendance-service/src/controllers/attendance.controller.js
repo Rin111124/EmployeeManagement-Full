@@ -1,21 +1,35 @@
 const crypto = require('crypto');
-const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
+
+const debounceMs = Math.max(1, Number(process.env.ATTENDANCE_DEBOUNCE_SECONDS) || 45) * 1000;
+const maxShiftMs = Math.min(23, Math.max(1, Number(process.env.ATTENDANCE_MAX_HOURS) || 16)) * 3600000;
+const graceMs = Math.max(0, Number(process.env.SHIFT_GRACE_MINUTES ?? 240) || 0) * 60000;
+
+async function pastDeadline(record, scanTime) {
+    if (scanTime - record.check_in > maxShiftMs) return true;
+    const date = new Date(+record.check_in + 7 * 3600000).toISOString().slice(0, 10);
+    const employee = await LocalEmployee.findOne({ employee_id: record.employee_id }).select('+shift_ends').lean();
+    const shift = employee?.shift_ends?.find(item => item.date === date);
+    return Boolean(shift && +scanTime > +shift.end + graceMs);
+}
+
+const repeated = res => res.json({ success: true, duplicate: true, message: 'Đã ghi nhận lượt quét trước đó' });
+const conflict = res => res.status(409).json({ success: false, code: 'SCAN_RETRY', message: 'Lượt chấm công đang thay đổi. Vui lòng thử lại.' });
 const AttendanceChallenge = require('../models/AttendanceChallenge');
 const AttendanceSecurityLog = require('../models/AttendanceSecurityLog');
 const LocalEmployee = require('../models/LocalEmployee');
 const LocalDevice = require('../models/LocalDevice');
 const { pushAttendanceToAdmin } = require('../services/adminSync.service');
 const {
-    cosineSimilarity,
+    rankCandidates,
+    validateEmbedding,
+    MIN_MATCH_MARGIN,
     validateLiveness,
     CONFIDENCE_THRESHOLD,
-    MAX_CANDIDATES_PER_INFERENCE,
 } = require('../utils/faceMatching');
 const { decryptJSON } = require('../utils/cryptoVault');
 
-const axios = require('axios');
-const env = require('../config/env');
+
 
 /**
  * Log a security-sensitive event (spoof attempt, replay, mismatch, etc.)
@@ -48,15 +62,15 @@ exports.createChallenge = async (req, res) => {
         const challengeToken = crypto.randomBytes(32).toString('hex');
         const expiresAt = new Date(Date.now() + 30_000); // 30 seconds
 
-        const activeMode = process.env.ACTIVE_LIVENESS_MODE || 'borderline';
+        const activeMode = process.env.ACTIVE_LIVENESS_MODE || 'passive';
         let actionRequired = 'none';
         const allowedActions = ['blink', 'turn_left', 'turn_right', 'nod'];
-        if (req.query?.action && allowedActions.includes(req.query.action)) {
+        if (activeMode !== 'always' && req.query?.action && allowedActions.includes(req.query.action)) {
             actionRequired = req.query.action;
-        } else if (req.body?.action && allowedActions.includes(req.body.action)) {
+        } else if (activeMode !== 'always' && req.body?.action && allowedActions.includes(req.body.action)) {
             actionRequired = req.body.action;
         } else if (activeMode === 'always') {
-            actionRequired = allowedActions[Math.floor(Math.random() * 3)];
+            actionRequired = ['turn_left', 'turn_right', 'nod'][crypto.randomInt(3)];
         }
 
         await AttendanceChallenge.create({
@@ -98,13 +112,13 @@ async function getEnrolledCandidates() {
         return _employeeVectorCache.candidates;
     }
 
-    const employees = await LocalEmployee.find({
+    const employees = LocalEmployee.find({
         status: 'Active',
         face_embedding: { $ne: null },
-    }).limit(MAX_CANDIDATES_PER_INFERENCE);
+    }).cursor({ batchSize: 256 });
 
     const candidates = [];
-    for (const emp of employees) {
+    for await (const emp of employees) {
         try {
             const decrypted = emp.getDecryptedEmbedding ? emp.getDecryptedEmbedding() : decryptJSON(emp.face_embedding);
             if (Array.isArray(decrypted) && decrypted.length === 512) {
@@ -163,7 +177,21 @@ exports.recognize = async (req, res) => {
             });
         }
 
+        try {
+            validateEmbedding(embedding);
+        } catch {
+            return res.status(400).json({ success: false, message: 'Dữ liệu nhận diện không hợp lệ. Vui lòng quét lại.' });
+        }
+
         const isOfflineSync = Boolean(is_offline || offline_captured_at);
+        const key = req.body.idempotency_key;
+        if (key != null && (typeof key !== 'string' || !key.trim() || key.length > 128)) {
+            return res.status(400).json({ success: false, message: 'Invalid idempotency key' });
+        }
+        const eventKey = key ? JSON.stringify([effectiveDeviceId, key]) : null;
+        if (eventKey && await Attendance.exists({ scan_keys: eventKey })) {
+            return res.json({ success: true, duplicate: true });
+        }
         let reviewStatus = 'none';
         let reviewReason = null;
         let recordStatus = 'present';
@@ -225,23 +253,11 @@ exports.recognize = async (req, res) => {
                     ip_address: req.ip,
                 });
 
-                // Giai đoạn 4: Chế độ Giám sát Thí điểm (Pilot Monitoring Mode)
-                // Khi bật biến KIOSK_MONITORING_MODE=true hoặc device có cấu hình monitoring_mode,
-                // hệ thống cho phép pass-through nhưng tự động gắn cờ pending_review để không làm gián đoạn
-                // dòng nhân viên thực tế trong tuần đầu tiên kiểm thử.
-                const isMonitoringMode = process.env.KIOSK_MONITORING_MODE === 'true' || req.device?.monitoring_mode === true || req.body?.monitoring_mode === true;
-                if (isMonitoringMode) {
-                    console.warn(`[PILOT_MONITORING] Liveness failed but allowed in pass-through monitoring mode: ${livenessCheck.reason}`);
-                    reviewStatus = 'pending';
-                    reviewReason = `PILOT_MONITORING_${livenessCheck.reason.replace(/\s+/g, '_').toUpperCase()}`;
-                    recordStatus = 'pending_review';
-                } else {
-                    return res.status(403).json({
-                        success: false,
-                        code: 'LIVENESS_FAILED',
-                        message: livenessCheck.reason,
-                    });
-                }
+                return res.status(403).json({
+                    success: false,
+                    code: 'LIVENESS_FAILED',
+                    message: 'Chưa xác minh được khuôn mặt. Vui lòng quét lại và làm theo hướng dẫn.',
+                });
             }
 
             // Kiểm tra vùng xám điểm liveness (0.50 <= score < 0.70)
@@ -265,72 +281,14 @@ exports.recognize = async (req, res) => {
             });
         }
 
-        let bestMatch = null;
-        let maxSimilarity = -1;
-        let secondBestSimilarity = -1;
-
-        // Tối ưu hóa siêu tốc: Tính toán Cosine Similarity trực tiếp trong RAM (< 1ms cho 1000 nhân viên)
-        // Loại bỏ hoàn toàn giải mã AES-256 lặp lại và cuộc gọi HTTP POST 5MB sang Python
-        if (candidates.length <= 1500) {
-            for (const cand of candidates) {
-                try {
-                    const similarity = cosineSimilarity(embedding, cand.embedding);
-                    if (similarity > maxSimilarity) {
-                        secondBestSimilarity = maxSimilarity;
-                        maxSimilarity = similarity;
-                        bestMatch = cand.employee;
-                    } else if (similarity > secondBestSimilarity) {
-                        secondBestSimilarity = similarity;
-                    }
-                } catch (_e) {}
-            }
-        } else {
-            // Offload sang AI service cho tập dữ liệu cực lớn (> 1500 nhân viên)
-            try {
-                const aiCandidates = candidates.map((c) => ({ id: c.id, embedding: c.embedding }));
-                const aiResponse = await axios.post(
-                    `${env.aiServiceUrl}/compute-match`,
-                    {
-                        query_embedding: embedding,
-                        candidates: aiCandidates,
-                        threshold: CONFIDENCE_THRESHOLD,
-                    },
-                    {
-                        headers: env.aiApiKey ? { 'x-api-key': env.aiApiKey } : {},
-                    }
-                );
-
-                if (aiResponse.data?.match_found) {
-                    const matchId = aiResponse.data.match.id;
-                    const found = candidates.find((c) => c.id === matchId);
-                    bestMatch = found?.employee || null;
-                    maxSimilarity = aiResponse.data.match.score;
-                } else {
-                    maxSimilarity = aiResponse.data.best_score || -1;
-                }
-            } catch (error) {
-                console.error('[AI_MATCH] AI Service call failed, falling back to local search:', error.message);
-                for (const cand of candidates) {
-                    try {
-                        const similarity = cosineSimilarity(embedding, cand.embedding);
-                        if (similarity > maxSimilarity) {
-                            maxSimilarity = similarity;
-                            bestMatch = cand.employee;
-                        }
-                    } catch (_e) {}
-                }
-            }
-        }
-
-        // Tối ưu độ chính xác: Kiểm tra biên độ nhận diện (Margin-based verification)
-        if (bestMatch && maxSimilarity >= CONFIDENCE_THRESHOLD) {
-            const margin = secondBestSimilarity > 0 ? (maxSimilarity - secondBestSimilarity) : 1.0;
-            if (margin < 0.05 && maxSimilarity < 0.60) {
-                console.warn(`[AI_MATCH] Ambiguous margin warning: Top1=${maxSimilarity.toFixed(3)}, Top2=${secondBestSimilarity.toFixed(3)} (Diff=${margin.toFixed(3)})`);
-                reviewStatus = 'pending';
-                reviewReason = reviewReason || 'AMBIGUOUS_SIMILARITY_MARGIN';
-                recordStatus = 'pending_review';
-            }
+        // Search every enrolled identity. The runner-up must be global across batches.
+        const { bestMatch, maxSimilarity, secondBestSimilarity } = await rankCandidates(embedding, candidates);
+        if (bestMatch && maxSimilarity >= CONFIDENCE_THRESHOLD &&
+            maxSimilarity - secondBestSimilarity < MIN_MATCH_MARGIN) {
+            return res.status(409).json({
+                success: false, code: 'AMBIGUOUS_FACE',
+                message: 'Có nhiều kết quả nhận diện gần nhau. Hãy nhìn thẳng và quét lại hoặc liên hệ quản lý.',
+            });
         }
 
         if (!bestMatch || maxSimilarity < CONFIDENCE_THRESHOLD) {
@@ -342,32 +300,76 @@ exports.recognize = async (req, res) => {
         }
 
         const confidence = Math.min(1, Math.max(0, maxSimilarity));
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
+        // A queued scan belongs to the Vietnam business date of capture.
+        const scanTime = offline_captured_at ? new Date(offline_captured_at) : new Date();
+        if (!Number.isFinite(scanTime.getTime())) return res.status(400).json({ success: false, message: 'Invalid capture date' });
+        const offset = 7 * 3600000;
+        const dayStart = Math.floor((scanTime.getTime() + offset) / 86400000) * 86400000 - offset;
 
-        // Atomic check-out if open record exists
+        if (+scanTime > Date.now() + 60000) {
+            return res.status(400).json({ success: false, code: 'INVALID_CAPTURE_TIME', message: 'Thời gian quét nằm trong tương lai' });
+        }
+        const employeeId = bestMatch.employee_id;
+        const latest = await Attendance.findOne({ employee_id: employeeId }).sort({ check_in: -1 });
+        const active = latest && !latest.check_out && !latest.pairing_closed;
+        const expired = active && await pastDeadline(latest, scanTime);
+        if (latest) {
+            const delta = scanTime - (latest.check_out || latest.check_in);
+            const revision = { _id: latest._id, updatedAt: latest.updatedAt };
+            if (delta >= 0 && delta < debounceMs) {
+                if (eventKey) await Attendance.updateOne(revision, { $addToSet: { scan_keys: eventKey } });
+                return repeated(res);
+            }
+            if (delta < 0 || expired) {
+                const reason = (expired ? 'SHIFT_MISSING_CHECKOUT' : 'SCAN_OUT_OF_ORDER') + ' ' + scanTime.toISOString();
+                const startNewDay = expired && latest.check_in < new Date(dayStart);
+                const flagged = await Attendance.findOneAndUpdate(revision, {
+                    $set: { status: 'pending_review', review_status: 'pending', review_reason: reason,
+                        ...(expired && { pairing_closed: true }), sync_event_id: crypto.randomUUID() },
+                    ...(!startNewDay && eventKey && { $addToSet: { scan_keys: eventKey } }),
+                }, { new: true });
+                if (!flagged) return conflict(res);
+                await pushAttendanceToAdmin(flagged);
+                if (!startNewDay) {
+                    return res.json({ success: true, action: 'review', review_status: 'pending', review_reason: reason,
+                        message: 'Lượt quét bất thường đã được chuyển cho nhân sự kiểm tra.' });
+                }
+            }
+        }
+
+        // An online exit cannot clear evidence from an offline entry.
         const checkOutUpdate = {
-            check_out: isOfflineSync && offline_captured_at ? new Date(offline_captured_at) : new Date(),
-            status: reviewStatus === 'pending' ? 'pending_review' : 'present',
-            review_status: reviewStatus,
-            review_reason: reviewReason,
-            is_offline: isOfflineSync,
-            offline_captured_at: isOfflineSync && offline_captured_at ? new Date(offline_captured_at) : null,
+            check_out: scanTime,
+            sync_event_id: crypto.randomUUID(),
         };
+        if (reviewStatus === 'pending') Object.assign(checkOutUpdate, {
+            status: 'pending_review', review_status: reviewStatus, review_reason: reviewReason,
+        });
+        if (isOfflineSync) Object.assign(checkOutUpdate, {
+            is_offline: true, offline_captured_at: checkOutUpdate.check_out,
+        });
 
-        const openRecord = await Attendance.findOneAndUpdate(
+        const canClose = active && !expired;
+        const openRecord = canClose && await Attendance.findOneAndUpdate(
             {
+                _id: latest._id, updatedAt: latest.updatedAt, pairing_closed: { $ne: true },
                 employee_id: bestMatch.employee_id,
+                check_in: { $lte: scanTime },
+                ...(eventKey && { scan_keys: { $ne: eventKey } }),
                 $or: [{ check_out: { $exists: false } }, { check_out: null }],
             },
-            { $set: checkOutUpdate },
+            { $set: checkOutUpdate, ...(eventKey && { $addToSet: { scan_keys: eventKey } }) },
             { new: true, sort: { check_in: -1 } }
         );
 
+        if (canClose && !openRecord) {
+            if (eventKey && await Attendance.exists({ scan_keys: eventKey })) return repeated(res);
+            return conflict(res);
+        }
         if (openRecord) {
-            pushAttendanceToAdmin(openRecord).catch(console.error);
+            await pushAttendanceToAdmin(openRecord);
 
-            const isPending = reviewStatus === 'pending';
+            const isPending = openRecord.review_status === 'pending';
             return res.status(200).json({
                 success: true,
                 message: isPending
@@ -376,8 +378,8 @@ exports.recognize = async (req, res) => {
                         : 'Check-out thành công nhưng cần kiểm duyệt do độ tin cậy chưa đạt tuyệt đối')
                     : 'Xác nhận check-out thành công',
                 action: 'check-out',
-                review_status: reviewStatus,
-                review_reason: reviewReason,
+                review_status: openRecord.review_status,
+                review_reason: openRecord.review_reason,
                 employee: {
                     employee_id: bestMatch.employee_id,
                     full_name: bestMatch.full_name,
@@ -389,11 +391,12 @@ exports.recognize = async (req, res) => {
         // Check if completed today
         const completedToday = await Attendance.findOne({
             employee_id: bestMatch.employee_id,
-            check_in: { $gte: todayStart },
-            check_out: { $ne: null },
+            check_in: { $gte: new Date(dayStart), $lt: new Date(dayStart + 86400000) },
+            $or: [{ check_out: { $ne: null } }, { pairing_closed: true }],
         });
 
         if (completedToday) {
+            if (eventKey) await Attendance.updateOne({ _id: completedToday._id }, { $addToSet: { scan_keys: eventKey } });
             return res.status(200).json({
                 success: true,
                 message: 'Bạn đã hoàn tất chấm công ngày hôm nay',
@@ -402,9 +405,11 @@ exports.recognize = async (req, res) => {
         }
 
         const newRecordPayload = {
+            sync_event_id: crypto.randomUUID(),
+            scan_keys: eventKey ? [eventKey] : undefined,
             employee_id: bestMatch.employee_id,
             device_id: effectiveDeviceId,
-            check_in: isOfflineSync && offline_captured_at ? new Date(offline_captured_at) : new Date(),
+            check_in: scanTime,
             confidence,
             status: recordStatus,
             review_status: reviewStatus,
@@ -414,29 +419,18 @@ exports.recognize = async (req, res) => {
             challenge_token: challenge_token || null,
         };
 
-        let attendanceRecord;
-        try {
-            const session = await mongoose.startSession();
-            try {
-                await session.withTransaction(async () => {
-                    const created = await Attendance.create([newRecordPayload], { session });
-                    attendanceRecord = created[0];
-                    await pushAttendanceToAdmin(attendanceRecord, { session });
-                });
-            } catch (txError) {
-                if (txError.message && (txError.message.includes('replica set') || txError.message.includes('standalone'))) {
-                    attendanceRecord = await Attendance.create(newRecordPayload);
-                    await pushAttendanceToAdmin(attendanceRecord);
-                } else {
-                    throw txError;
-                }
-            } finally {
-                await session.endSession();
+        // Persist the event ID with the scan even on standalone MongoDB.
+        // The worker can resume delivery after a crash between these writes.
+        const attendanceRecord = await Attendance.create(newRecordPayload).catch(async error => {
+            if (eventKey && error.code === 11000 && await Attendance.exists({ scan_keys: eventKey })) return null;
+            if (error.code === 11000 && await Attendance.exists({ employee_id: employeeId, check_out: null, pairing_closed: false })) {
+                return false;
             }
-        } catch (_sessErr) {
-            attendanceRecord = await Attendance.create(newRecordPayload);
-            await pushAttendanceToAdmin(attendanceRecord);
-        }
+            throw error;
+        });
+        if (attendanceRecord === false) return conflict(res);
+        if (!attendanceRecord) return res.json({ success: true, duplicate: true });
+        await pushAttendanceToAdmin(attendanceRecord);
 
         const isPending = reviewStatus === 'pending';
         return res.status(200).json({
@@ -482,14 +476,18 @@ exports.checkIn = async (req, res) => {
             check_in: req.body.check_in ? new Date(req.body.check_in) : new Date(),
             status: req.body.status || 'present',
             method: 'manual',
+            sync_event_id: crypto.randomUUID(),
         };
 
         if (typeof req.body.confidence === 'number') {
             payload.confidence = req.body.confidence;
         }
 
+        if (await Attendance.exists({ employee_id: payload.employee_id, check_out: null, pairing_closed: { $ne: true } })) {
+            return conflict(res);
+        }
         const attendance = await Attendance.create(payload);
-        pushAttendanceToAdmin(attendance).catch(console.error);
+        await pushAttendanceToAdmin(attendance);
 
         res.status(201).json({ success: true, data: attendance });
     } catch (err) {
@@ -501,32 +499,21 @@ exports.checkIn = async (req, res) => {
 exports.checkOut = async (req, res) => {
     try {
         const id = req.params.id || req.body.id;
-        let attendance;
-
-        if (id) {
-            attendance = await Attendance.findOneAndUpdate(
-                { _id: id, $or: [{ check_out: { $exists: false } }, { check_out: null }] },
-                { check_out: new Date() },
-                { new: true }
-            );
-        } else if (req.body.employee_id) {
-            attendance = await Attendance.findOneAndUpdate(
-                {
-                    employee_id: req.body.employee_id,
-                    $or: [{ check_out: { $exists: false } }, { check_out: null }],
-                },
-                { check_out: new Date() },
-                { new: true, sort: { check_in: -1 } }
-            );
-        } else {
+        if (!id && !req.body.employee_id) {
             return res.status(400).json({ success: false, message: 'id or employee_id is required' });
         }
+        const now = new Date();
+        const attendance = await Attendance.findOneAndUpdate({
+            ...(id ? { _id: id } : { employee_id: req.body.employee_id }),
+            check_out: null, pairing_closed: { $ne: true },
+            check_in: { $gte: new Date(+now - maxShiftMs), $lt: now },
+        }, { check_out: now, sync_event_id: crypto.randomUUID() }, { new: true, sort: { check_in: -1 } });
 
         if (!attendance) {
             return res.status(404).json({ success: false, message: 'Attendance record not found' });
         }
 
-        pushAttendanceToAdmin(attendance).catch(console.error);
+        await pushAttendanceToAdmin(attendance);
 
         res.status(200).json({ success: true, data: attendance });
     } catch (err) {

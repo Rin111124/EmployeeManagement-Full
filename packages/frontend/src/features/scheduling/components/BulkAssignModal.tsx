@@ -1,14 +1,17 @@
-import React from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import type { Department } from '@/types/records';
+import type { ScheduledEmployee } from '../types';
+import React, { useState, useMemo } from 'react';
+import { AlertCircle, Loader2, Search, UserCheck } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { Shift, BulkAssignData } from '../types';
+import { useShiftAssignments } from '../../../hooks/useShifts';
 
 interface BulkAssignModalProps {
     isOpen: boolean;
     isSubmitting: boolean;
     selectedDept: string;
-    departments: any[];
-    employees: any[];
+    departments: Department[];
+    employees: ScheduledEmployee[];
     shifts: Shift[];
     bulkData: BulkAssignData;
     t: (key: string) => string;
@@ -34,14 +37,122 @@ export function BulkAssignModal({
     onSubmit,
     onClose,
 }: BulkAssignModalProps) {
+    const [filterMode, setFilterMode] = useState<'all' | 'unassigned' | 'assigned'>('all');
+    const [searchEmp, setSearchEmp] = useState('');
+
+    // Query existing shift assignments in the selected date range
+    const { data: rawRangeAssignments, isLoading: loadingAssignments } = useShiftAssignments(
+        {
+            from: bulkData.start_date,
+            to: bulkData.end_date,
+            limit: 1000,
+        },
+        { enabled: isOpen && !!bulkData.start_date && !!bulkData.end_date }
+    );
+
+    // Calculate dates in target range matching selected days of week
+    const targetDates = useMemo(() => {
+        if (!bulkData.start_date || !bulkData.end_date) return [];
+        const dates: string[] = [];
+        const current = new Date(bulkData.start_date);
+        const end = new Date(bulkData.end_date);
+        current.setHours(0, 0, 0, 0);
+        end.setHours(0, 0, 0, 0);
+
+        let iterations = 0;
+        while (current <= end && iterations < 366) {
+            iterations++;
+            const dow = current.getDay();
+            if (!bulkData.days_of_week || bulkData.days_of_week.length === 0 || bulkData.days_of_week.includes(dow)) {
+                const y = current.getFullYear();
+                const m = String(current.getMonth() + 1).padStart(2, '0');
+                const d = String(current.getDate()).padStart(2, '0');
+                dates.push(`${y}-${m}-${d}`);
+            }
+            current.setDate(current.getDate() + 1);
+        }
+        return dates;
+    }, [bulkData.start_date, bulkData.end_date, bulkData.days_of_week]);
+
+    // Map each employee to the set of dates they already have shifts on target dates
+    const employeeAssignmentMap = useMemo(() => {
+        const map = new Map<string, Set<string>>();
+        const assignmentsList = rawRangeAssignments ?? [];
+
+        const targetDateSet = new Set(targetDates);
+
+        assignmentsList.forEach((a) => {
+            const empId = typeof a.employee_id === 'object' ? a.employee_id?._id : a.employee_id;
+            if (!empId) return;
+            const dateKey = a.work_date ? new Date(a.work_date).toISOString().slice(0, 10) : '';
+            if (targetDateSet.has(dateKey)) {
+                if (!map.has(empId)) {
+                    map.set(empId, new Set());
+                }
+                map.get(empId)?.add(dateKey);
+            }
+        });
+
+        return map;
+    }, [rawRangeAssignments, targetDates]);
+
+    // Employees filtered by selected department
+    const deptEmployees = useMemo(() => {
+        if (!selectedDept) return employees;
+        return employees.filter((e) => {
+            const dName = typeof e.department === 'object' ? e.department?.department_name || e.department?.name : e.department;
+            const dId = typeof e.department_id === 'object' ? e.department_id?.department_name : e.department_id;
+            return dName === selectedDept || dId === selectedDept;
+        });
+    }, [employees, selectedDept]);
+
+    // Summary stats for filter tabs
+    const stats = useMemo(() => {
+        let unassigned = 0;
+        let assigned = 0;
+        deptEmployees.forEach((emp) => {
+            const count = employeeAssignmentMap.get(emp._id)?.size || 0;
+            if (count === 0) unassigned++;
+            else assigned++;
+        });
+        return {
+            total: deptEmployees.length,
+            unassigned,
+            assigned,
+        };
+    }, [deptEmployees, employeeAssignmentMap]);
+
+    // Employees to display in the list based on search and status filter
+    const displayedEmployees = useMemo(() => {
+        return deptEmployees.filter((emp) => {
+            if (searchEmp.trim()) {
+                const q = searchEmp.trim().toLowerCase();
+                const name = (emp.full_name || '').toLowerCase();
+                const code = (emp.employee_code || '').toLowerCase();
+                if (!name.includes(q) && !code.includes(q)) return false;
+            }
+
+            const count = employeeAssignmentMap.get(emp._id)?.size || 0;
+            if (filterMode === 'unassigned') return count === 0;
+            if (filterMode === 'assigned') return count > 0;
+            return true;
+        });
+    }, [deptEmployees, searchEmp, filterMode, employeeAssignmentMap]);
+
     if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-            <form onSubmit={onSubmit} className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 animate-in zoom-in-95 duration-200">
-                <h2 className="text-lg font-extrabold text-primary-container mb-4">{t('scheduling:bulk_title')}</h2>
+            <form onSubmit={onSubmit} className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl p-6 animate-in zoom-in-95 duration-200">
+                <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-lg font-extrabold text-primary-container">{t('scheduling:bulk_title')}</h2>
+                    <span className="text-xs text-outline font-medium">
+                        {targetDates.length} {t('scheduling:workday') || 'ngày áp dụng'}
+                    </span>
+                </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {/* Left Column: Department & Employee Selection */}
                     <div className="space-y-4">
                         <div>
                             <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">
@@ -53,51 +164,183 @@ export function BulkAssignModal({
                                 className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary shadow-sm mb-3 bg-surface/10"
                             >
                                 <option value="">{t('scheduling:all_depts_manual')}</option>
-                                {departments.map((d: any) => (
+                                {departments.map((d) => (
                                     <option key={d._id} value={d.department_name}>{d.department_name}</option>
                                 ))}
                             </select>
 
-                            <div className="flex items-center justify-between mb-1">
+                            {/* Header with Selection Actions */}
+                            <div className="flex items-center justify-between mb-2">
                                 <label className="text-[11px] font-bold text-outline uppercase tracking-wider block">
                                     {t('common:employees')} *
                                 </label>
-                                <div className="flex gap-2">
+                                <div className="flex items-center gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => onBulkDataChange({ ...bulkData, employee_ids: employees.map((e: any) => e._id) })}
-                                        className="text-[9px] font-bold text-secondary hover:underline"
+                                        onClick={() => {
+                                            const idsToAdd = displayedEmployees.map((e) => e._id);
+                                            const merged = Array.from(new Set([...bulkData.employee_ids, ...idsToAdd]));
+                                            onBulkDataChange({ ...bulkData, employee_ids: merged });
+                                        }}
+                                        className="text-[10px] font-bold text-secondary hover:underline"
                                     >
                                         {t('scheduling:select_all')}
                                     </button>
+                                    <span className="text-outline-variant/40">|</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const unassignedIds = deptEmployees
+                                                .filter((e) => (employeeAssignmentMap.get(e._id)?.size || 0) === 0)
+                                                .map((e) => e._id);
+                                            onBulkDataChange({ ...bulkData, employee_ids: unassignedIds });
+                                        }}
+                                        className="text-[10px] font-bold text-emerald-600 hover:underline flex items-center gap-1"
+                                        title={t('scheduling:select_unassigned') || 'Chọn người chưa có ca'}
+                                    >
+                                        <UserCheck size={11} />
+                                        {t('scheduling:select_unassigned') || 'Chưa có ca'}
+                                    </button>
+                                    <span className="text-outline-variant/40">|</span>
                                     <button
                                         type="button"
                                         onClick={() => onBulkDataChange({ ...bulkData, employee_ids: [] })}
-                                        className="text-[9px] font-bold text-outline hover:underline"
+                                        className="text-[10px] font-bold text-outline hover:underline"
                                     >
                                         {t('scheduling:clear')}
                                     </button>
                                 </div>
                             </div>
-                            <div className="border border-outline-variant/30 rounded-lg p-2 max-h-48 overflow-y-auto space-y-1 bg-surface/20">
-                                {employees.map((emp: any) => (
-                                    <label key={emp._id} className="flex items-center gap-2 p-1.5 hover:bg-white rounded cursor-pointer transition-colors">
-                                        <input
-                                            type="checkbox"
-                                            checked={bulkData.employee_ids.includes(emp._id)}
-                                            onChange={(e) => {
-                                                const ids = e.target.checked
-                                                    ? [...bulkData.employee_ids, emp._id]
-                                                    : bulkData.employee_ids.filter((id) => id !== emp._id);
-                                                onBulkDataChange({ ...bulkData, employee_ids: ids });
-                                            }}
-                                            className="rounded border-outline-variant/30 text-secondary focus:ring-secondary"
-                                        />
-                                        <span className="text-xs font-medium text-primary-container">{emp.full_name}</span>
-                                    </label>
-                                ))}
+
+                            {/* Filter Tabs & Quick Search */}
+                            <div className="space-y-2 mb-2">
+                                <div className="flex items-center gap-1 p-0.5 bg-surface/50 border border-outline-variant/20 rounded-lg">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFilterMode('all')}
+                                        className={cn(
+                                            'flex-1 py-1 px-2 rounded-md text-[10px] font-bold transition-all text-center',
+                                            filterMode === 'all'
+                                                ? 'bg-white text-primary-container shadow-xs font-black'
+                                                : 'text-outline hover:text-primary-container'
+                                        )}
+                                    >
+                                        {t('scheduling:filter_all') || 'Tất cả'} ({stats.total})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFilterMode('unassigned')}
+                                        className={cn(
+                                            'flex-1 py-1 px-2 rounded-md text-[10px] font-bold transition-all text-center flex items-center justify-center gap-1',
+                                            filterMode === 'unassigned'
+                                                ? 'bg-emerald-600 text-white shadow-xs font-black'
+                                                : 'text-emerald-700 hover:bg-emerald-50'
+                                        )}
+                                    >
+                                        <span className={cn('w-1.5 h-1.5 rounded-full', filterMode === 'unassigned' ? 'bg-white' : 'bg-emerald-500')} />
+                                        {t('scheduling:filter_unassigned') || 'Chưa có ca'} ({stats.unassigned})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFilterMode('assigned')}
+                                        className={cn(
+                                            'flex-1 py-1 px-2 rounded-md text-[10px] font-bold transition-all text-center flex items-center justify-center gap-1',
+                                            filterMode === 'assigned'
+                                                ? 'bg-secondary text-white shadow-xs font-black'
+                                                : 'text-secondary hover:bg-secondary/10'
+                                        )}
+                                    >
+                                        <span className={cn('w-1.5 h-1.5 rounded-full', filterMode === 'assigned' ? 'bg-white' : 'bg-secondary')} />
+                                        {t('scheduling:filter_assigned') || 'Đã có ca'} ({stats.assigned})
+                                    </button>
+                                </div>
+
+                                <div className="relative">
+                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-outline" size={12} />
+                                    <input
+                                        type="text"
+                                        value={searchEmp}
+                                        onChange={(e) => setSearchEmp(e.target.value)}
+                                        placeholder={t('scheduling:search_emp_placeholder') || 'Tìm kiếm nhân viên...'}
+                                        className="w-full pl-7 pr-3 py-1 text-xs border border-outline-variant/30 rounded-lg focus:border-secondary shadow-xs bg-white"
+                                    />
+                                </div>
                             </div>
-                            <p className="text-[10px] text-outline mt-1">{bulkData.employee_ids.length} {t('scheduling:selected')}</p>
+
+                            {/* Employee List with Status Tags */}
+                            <div className="border border-outline-variant/30 rounded-lg p-2 max-h-52 overflow-y-auto space-y-1 bg-surface/20">
+                                {displayedEmployees.length === 0 ? (
+                                    <div className="text-center py-6 text-xs text-outline italic">
+                                        {t('scheduling:no_emp_found') || 'Không tìm thấy nhân viên phù hợp'}
+                                    </div>
+                                ) : (
+                                    displayedEmployees.map((emp) => {
+                                        const count = employeeAssignmentMap.get(emp._id)?.size || 0;
+                                        const isFullyAssigned = targetDates.length > 0 && count >= targetDates.length;
+
+                                        return (
+                                            <label
+                                                key={emp._id}
+                                                className="flex items-center justify-between p-1.5 hover:bg-white rounded-lg cursor-pointer transition-colors border border-transparent hover:border-outline-variant/20 group"
+                                            >
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={bulkData.employee_ids.includes(emp._id)}
+                                                        onChange={(e) => {
+                                                            const ids = e.target.checked
+                                                                ? [...bulkData.employee_ids, emp._id]
+                                                                : bulkData.employee_ids.filter((id) => id !== emp._id);
+                                                            onBulkDataChange({ ...bulkData, employee_ids: ids });
+                                                        }}
+                                                        className="rounded border-outline-variant/30 text-secondary focus:ring-secondary"
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <span className="text-xs font-medium text-primary-container block truncate">
+                                                            {emp.full_name}
+                                                        </span>
+                                                        {emp.employee_code && (
+                                                            <span className="text-[10px] text-outline block truncate font-mono">
+                                                                {emp.employee_code}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                {/* Status Tag */}
+                                                <div className="flex-shrink-0 ml-2">
+                                                    {loadingAssignments ? (
+                                                        <span className="text-[10px] text-outline font-medium animate-pulse">...</span>
+                                                    ) : count === 0 ? (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                                            {t('scheduling:no_shift')}
+                                                        </span>
+                                                    ) : isFullyAssigned ? (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                                            {t('scheduling:fully_assigned')} ({count})
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                                            {targetDates.length > 0 ? `${count}/${targetDates.length} ca` : `${count} ca`}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </label>
+                                        );
+                                    })
+                                )}
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] text-outline mt-1.5">
+                                <span>{bulkData.employee_ids.length} {t('scheduling:selected')}</span>
+                                {loadingAssignments && (
+                                    <span className="text-secondary flex items-center gap-1 font-medium">
+                                        <Loader2 size={10} className="animate-spin" />
+                                        Đang tải dữ liệu ca...
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
                         <div>
@@ -118,6 +361,7 @@ export function BulkAssignModal({
                         </div>
                     </div>
 
+                    {/* Right Column: Date Range, Days of Week, Holiday Overtime */}
                     <div className="space-y-4">
                         <div className="grid grid-cols-2 gap-3">
                             <div>

@@ -1,5 +1,8 @@
 const LocalEmployee = require('../models/LocalEmployee');
 
+const { decryptJSON } = require('../utils/cryptoVault');
+const { invalidateVectorCache } = require('./attendance.controller');
+
 function normalizeEmbedding(value) {
     return Array.isArray(value) && value.every((item) => typeof item === 'number')
         ? value
@@ -21,17 +24,22 @@ exports.syncEmployees = async (req, res) => {
             const setFields = {
                 employee_code: emp.employee_code,
                 full_name: emp.full_name,
-                department: typeof emp.department === 'object' ? emp.department.department_name : emp.department,
+                department: emp.department && typeof emp.department === 'object' ? emp.department.department_name : emp.department,
                 position: emp.position,
                 status: emp.status || 'Active',
+                shift_ends: Array.isArray(emp.shift_ends) ? emp.shift_ends : [],
                 last_sync: Date.now()
             };
 
-            const embedding = normalizeEmbedding(emp.face_embedding);
-            if (embedding && embedding.length > 0 && emp.status !== 'Terminated') {
-                setFields.face_embedding = embedding;
+            const ciphertext = emp.face_embedding_ciphertext;
+            if (setFields.status === 'Active' && ciphertext !== null) {
+                const embedding = typeof ciphertext === 'string' && /^v[1-9]\d*:/.test(ciphertext)
+                    ? decryptJSON(ciphertext) : null;
+                if (!Array.isArray(embedding) || embedding.length !== 512 || !embedding.every(Number.isFinite)) {
+                    throw new Error('Invalid encrypted face embedding');
+                }
+                setFields.face_embedding = ciphertext;
             } else {
-                // If biometrics were purged or employee was terminated, wipe embedding from local cache
                 setFields.face_embedding = null;
             }
 
@@ -44,7 +52,8 @@ exports.syncEmployees = async (req, res) => {
             };
         });
 
-        await LocalEmployee.bulkWrite(operations);
+        if (operations.length) await LocalEmployee.bulkWrite(operations);
+        invalidateVectorCache();
 
         res.status(200).json({
             success: true,
@@ -76,6 +85,7 @@ exports.updateFaceEmbedding = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Employee not found' });
         }
 
+        invalidateVectorCache();
         res.status(200).json({ success: true, data: employee });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });

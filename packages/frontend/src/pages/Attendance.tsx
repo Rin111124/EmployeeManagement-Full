@@ -1,13 +1,8 @@
+import type { Employee } from '@/features/employees/types';
+import type { AttendanceRecord } from '@/types/records';
+import type { TFunction } from 'i18next';
+import { type ApiError } from '@/lib/apiError';
 import React, { useState } from 'react';
-import {
-    AreaChart,
-    Area,
-    XAxis,
-    YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-} from 'recharts';
 import {
     History,
     Search,
@@ -19,11 +14,7 @@ import {
     Camera,
     Minus,
     Loader2,
-    TrendingUp,
     X,
-    Plus,
-    ChevronLeft,
-    ChevronRight,
     ShieldAlert,
     Check,
     AlertTriangle,
@@ -33,11 +24,11 @@ import {
     useAttendanceHistory,
     useMonthlyAttendanceReport,
     useCreateAttendance,
-    useUpdateAttendance,
     useSuspiciousAttendances,
     useReviewAttendance,
 } from '../hooks/useAttendance';
 import api from '../lib/api';
+import toast from '../lib/toast';
 import CheckoutModal from '../components/CheckoutModal';
 import Pagination from '../components/ui/Pagination';
 import SearchableSelect from '../components/ui/SearchableSelect';
@@ -55,24 +46,23 @@ export default function Attendance() {
 
     const [activeTab, setActiveTab] = useState<'all' | 'suspicious'>('all');
     const { data: suspiciousRes, isLoading: isSuspiciousLoading } = useSuspiciousAttendances({ limit: 50 });
-    const suspiciousItems = (suspiciousRes as any)?.items || [];
+    const suspiciousItems = suspiciousRes?.items || [];
     const { mutate: reviewItem, isPending: isReviewing } = useReviewAttendance();
 
     const { data: attendanceRes, isLoading, error } = useAttendanceHistory({
         page,
         limit,
     });
-    const attendanceRecords = (attendanceRes as any)?.items || [];
-    const pagination = (attendanceRes as any)?.pagination;
+    const attendanceRecords = attendanceRes?.items || [];
+    const pagination = attendanceRes?.pagination;
 
     const { data: monthlyReport } = useMonthlyAttendanceReport(selectedYear, selectedMonth);
 
     const [isManualModalOpen, setIsManualModalOpen] = useState(false);
-    const [checkoutRecord, setCheckoutRecord] = useState<any>(null);
+    const [checkoutRecord, setCheckoutRecord] = useState<AttendanceRecord | null>(null);
 
-    const { mutate: updateAttendance } = useUpdateAttendance();
 
-    const handleQuickCheckout = (record: any) => {
+    const handleQuickCheckout = (record: AttendanceRecord) => {
         setCheckoutRecord(record);
     };
 
@@ -82,27 +72,26 @@ export default function Attendance() {
 
     // Filter theo search
     const filtered = searchQuery
-        ? attendanceRecords.filter((r: any) => {
-              const name = r.employee_id?.full_name?.toLowerCase() || '';
-              const code = r.employee_id?.employee_code?.toLowerCase() || '';
-              const q = searchQuery.toLowerCase();
-              return name.includes(q) || code.includes(q);
-          })
+        ? attendanceRecords.filter((r) => {
+            const name = r.employee_id?.full_name?.toLowerCase() || '';
+            const code = r.employee_id?.employee_code?.toLowerCase() || '';
+            const q = searchQuery.toLowerCase();
+            return name.includes(q) || code.includes(q);
+        })
         : attendanceRecords;
 
     // Tính stats từ dữ liệu thật
-    const totalWorkedHours = attendanceRecords.reduce((sum: number, r: any) => sum + (r.worked_hours || 0) + (r.ot_hours || 0), 0);
-    const checkedOutCount = attendanceRecords.filter((r: any) => r.status === 'CheckedOut').length;
-    const onTimeCount = attendanceRecords.filter((r: any) => (r.late_minutes || 0) === 0 && r.status !== 'MissingCheckout').length;
+    const totalWorkedHours = attendanceRecords.reduce((sum: number, r) => sum + (r.worked_hours || 0) + (r.ot_hours || 0), 0);
+    const onTimeCount = attendanceRecords.filter((r) => (r.late_minutes || 0) === 0 && r.status !== 'MissingCheckout').length;
     const onTimeRate = attendanceRecords.length > 0 ? Math.round((onTimeCount / attendanceRecords.length) * 100) : 0;
 
-    const months = i18n.language === 'vi' 
+    const months = i18n.language === 'vi'
         ? ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12']
         : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     const dateLocale = i18n.language === 'vi' ? 'vi-VN' : 'en-US';
 
-    function downloadCSV(items: any[]) {
+    function downloadCSV(items: AttendanceRecord[]) {
         const header = [
             t('attendance:employee'),
             t('common:employee_code'),
@@ -136,24 +125,24 @@ export default function Attendance() {
     return (
         <div className="space-y-6 animate-in slide-in-from-left-4 duration-500 relative">
             {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-col min-[1150px]:flex-row min-[1150px]:items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-extrabold text-primary-container tracking-tight">{t('attendance:title')}</h1>
-                    <p className="text-sm text-outline font-medium italic mt-1">
+                    <p className="text-sm text-outline font-medium mt-1">
                         {t('attendance:description')}
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                     <button
                         onClick={() => setIsManualModalOpen(true)}
-                        className="h-9 px-4 flex items-center gap-2 bg-secondary text-white rounded-lg text-xs font-bold hover:bg-secondary/90 shadow-sm transition-all"
+                        className="h-10 px-4 flex items-center gap-2 bg-secondary text-white rounded-lg text-xs font-bold hover:bg-secondary/90 shadow-sm transition-all"
                     >
                         <Clock size={16} />
                         {t('attendance:add_manual')}
                     </button>
                     <div className="bg-white border border-outline-variant/30 rounded-lg shadow-sm flex">
                         <select
-                            className="bg-transparent border-none text-xs font-bold text-primary-container focus:ring-0 px-3 py-2 cursor-pointer"
+                            className="bg-transparent border-none text-[13px] font-bold text-primary-container focus:ring-0 px-3 py-2 cursor-pointer"
                             value={selectedMonth}
                             onChange={(e) => setSelectedMonth(Number(e.target.value))}
                         >
@@ -162,7 +151,7 @@ export default function Attendance() {
                             ))}
                         </select>
                         <select
-                            className="bg-transparent border-none text-xs font-bold text-primary-container focus:ring-0 px-3 py-2 cursor-pointer"
+                            className="bg-transparent border-none text-[13px] font-bold text-primary-container focus:ring-0 px-3 py-2 cursor-pointer"
                             value={selectedYear}
                             onChange={(e) => setSelectedYear(Number(e.target.value))}
                         >
@@ -171,9 +160,9 @@ export default function Attendance() {
                             ))}
                         </select>
                     </div>
-                    <button 
+                    <button
                         onClick={() => downloadCSV(filtered)}
-                        className="h-9 px-4 flex items-center gap-2 bg-white border border-outline-variant/30 text-primary-container rounded-lg text-xs font-bold hover:bg-surface shadow-sm transition-all"
+                        className="h-10 px-4 flex items-center gap-2 bg-white border border-outline-variant/30 text-primary-container rounded-lg text-xs font-bold hover:bg-surface shadow-sm transition-all"
                     >
                         <Download size={16} />
                         {t('attendance:export_excel')}
@@ -191,8 +180,8 @@ export default function Attendance() {
                         { label: t('attendance:total_hours'), value: `${(monthlyReport.total_worked_hours ?? 0).toFixed(0)}h`, color: 'text-amber-600' },
                     ].map((s) => (
                         <div key={s.label} className="bg-white p-4 rounded-xl border border-outline-variant/30 shadow-sm">
-                            <p className="text-[10px] font-black text-outline uppercase tracking-widest mb-1">{s.label}</p>
-                            <p className={cn('text-xl font-extrabold', s.color)}>{s.value}</p>
+                            <p className="text-[13px] font-semibold text-outline mb-1">{s.label}</p>
+                            <p className={cn('text-2xl font-extrabold tabular-nums', s.color)}>{s.value}</p>
                         </div>
                     ))}
                 </div>
@@ -274,11 +263,11 @@ export default function Attendance() {
                         ) : suspiciousItems.length === 0 ? (
                             <div className="flex flex-col items-center justify-center h-96 gap-2 text-outline">
                                 <CheckCircle2 size={36} className="text-emerald-500" />
-                                <p className="font-bold text-sm">Không có bản ghi nghi vấn cần rà soát</p>
-                                <p className="text-xs text-outline/70">Toàn bộ dữ liệu sinh trắc học và chấm công ngoại tuyến đều đạt chuẩn.</p>
+                                <p className="font-bold text-sm">{t('attendance:no_suspicious_records')}</p>
+                                <p className="text-xs text-outline/70">{t('attendance:all_biometrics_synced')}</p>
                             </div>
                         ) : (
-                            <table className="w-full text-left">
+                            <table className="records-table w-full min-w-[62rem] text-left">
                                 <thead>
                                     <tr className="bg-amber-50/60 border-b border-amber-200/50">
                                         <th className="px-6 py-4 text-[10px] font-black text-amber-900 uppercase tracking-widest min-w-[200px]">{t('common:employees')}</th>
@@ -291,21 +280,21 @@ export default function Attendance() {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-outline-variant/10 text-xs font-semibold text-primary-container">
-                                    {suspiciousItems.map((record: any) => {
+                                    {suspiciousItems.map((record: AttendanceRecord) => {
                                         const checkInTime = record.check_in
                                             ? new Date(record.check_in).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' })
                                             : '--:--';
                                         const date = record.work_date
                                             ? new Date(record.work_date).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric', year: 'numeric' })
                                             : record.check_in
-                                            ? new Date(record.check_in).toLocaleDateString(dateLocale)
-                                            : '—';
+                                                ? new Date(record.check_in).toLocaleDateString(dateLocale)
+                                                : '—';
                                         const reason = record.review_reason || 'SUSPICIOUS_BIOMETRICS';
                                         const isOffline = Boolean(record.is_offline);
 
                                         return (
                                             <tr key={record._id} className="hover:bg-amber-50/30 transition-colors">
-                                                <td className="px-6 py-4">
+                                                <td className="px-4 py-3.5">
                                                     <div className="flex items-center gap-3">
                                                         <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center text-[10px] font-black shrink-0 border border-amber-300">
                                                             {record.employee_id?.full_name?.[0] || 'U'}
@@ -320,10 +309,10 @@ export default function Attendance() {
                                                         </div>
                                                     </div>
                                                 </td>
-                                                <td className="px-6 py-4 text-outline font-medium">{date}</td>
-                                                <td className="px-6 py-4 font-mono font-bold">{checkInTime}</td>
-                                                <td className="px-6 py-4 font-mono text-xs text-outline">{record.device_id || 'CAM-042'}</td>
-                                                <td className="px-6 py-4">
+                                                <td className="px-4 py-3.5 text-outline font-medium">{date}</td>
+                                                <td className="px-4 py-3.5 font-mono font-bold">{checkInTime}</td>
+                                                <td className="px-4 py-3.5 font-mono text-xs text-outline">{record.device_id || 'CAM-042'}</td>
+                                                <td className="px-4 py-3.5">
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
                                                         <AlertTriangle size={10} />
                                                         {reason}
@@ -334,20 +323,20 @@ export default function Attendance() {
                                                         </span>
                                                     )}
                                                 </td>
-                                                <td className="px-6 py-4 text-center">
+                                                <td className="px-4 py-3.5 text-center">
                                                     <span className={cn(
                                                         'px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border',
-                                                        record.review_status === 'pending'
+                                                        record.review_status === 'pending_review'
                                                             ? 'bg-amber-50 text-amber-700 border-amber-300'
                                                             : record.review_status === 'approved'
-                                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                                            : 'bg-rose-50 text-rose-700 border-rose-300'
+                                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                                                                : 'bg-rose-50 text-rose-700 border-rose-300'
                                                     )}>
-                                                        {record.review_status || 'pending'}
+                                                        {record.review_status || 'pending_review'}
                                                     </span>
                                                 </td>
-                                                <td className="px-6 py-4 text-center">
-                                                    {record.review_status === 'pending' ? (
+                                                <td className="px-4 py-3.5 text-center">
+                                                    {record.review_status === 'pending_review' ? (
                                                         <div className="flex items-center justify-center gap-2">
                                                             <button
                                                                 type="button"
@@ -396,21 +385,21 @@ export default function Attendance() {
                             </div>
                         </div>
                     ) : (
-                        <table className="w-full text-left">
+                        <table className="records-table w-full min-w-[62rem] text-left">
                             <thead>
                                 <tr className="bg-surface/50 border-b border-outline-variant/20">
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest min-w-[220px]">{t('common:employees')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest min-w-[110px]">{t('attendance:date')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest min-w-[100px]">{t('attendance:clock_in')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest min-w-[100px]">{t('attendance:clock_out')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest text-right min-w-[110px]">{t('attendance:work_hours')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest text-right min-w-[90px]">{t('attendance:late_min')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest text-center min-w-[120px]">{t('common:status')}</th>
-                                    <th className="px-6 py-4 text-[10px] font-black text-outline uppercase tracking-widest text-center min-w-[80px]">{t('attendance:method')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide min-w-[220px]">{t('common:employees')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide min-w-[110px]">{t('attendance:date')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide min-w-[100px]">{t('attendance:clock_in')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide min-w-[100px]">{t('attendance:clock_out')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide text-right min-w-[110px]">{t('attendance:work_hours')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide text-right min-w-[90px]">{t('attendance:late_min')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide text-center min-w-[120px]">{t('common:status')}</th>
+                                    <th className="px-4 py-3 text-[11px] font-bold text-outline uppercase tracking-wide text-center min-w-[80px]">{t('attendance:method')}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-outline-variant/10 text-xs font-semibold text-primary-container">
-                                {filtered.map((record: any) => {
+                                {filtered.map((record: AttendanceRecord) => {
                                     const checkInTime = record.check_in
                                         ? new Date(record.check_in).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' })
                                         : '--:--';
@@ -420,17 +409,17 @@ export default function Attendance() {
                                     const date = record.work_date
                                         ? new Date(record.work_date).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric', year: 'numeric' })
                                         : record.check_in
-                                        ? new Date(record.check_in).toLocaleDateString(dateLocale)
-                                        : '—';
+                                            ? new Date(record.check_in).toLocaleDateString(dateLocale)
+                                            : '—';
                                     const workedHours = record.worked_hours || 0;
                                     const lateMinutes = record.late_minutes || 0;
                                     const status = record.status || 'Unknown';
 
                                     return (
                                         <tr key={record._id} className="hover:bg-secondary/5 transition-colors group">
-                                            <td className="px-6 py-4">
+                                            <td className="px-4 py-3.5">
                                                 <div className="flex items-center gap-3">
-                                                    <div className="w-8 h-8 rounded-lg bg-primary-fixed flex items-center justify-center text-[10px] font-black text-primary-container shrink-0 border border-outline-variant/20 uppercase">
+                                                    <div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center text-[10px] font-black text-primary-container shrink-0 border border-outline-variant/20 uppercase">
                                                         {record.employee_id?.full_name?.[0] || 'U'}
                                                     </div>
                                                     <div>
@@ -443,34 +432,34 @@ export default function Attendance() {
                                                     </div>
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 text-outline font-medium italic">{date}</td>
-                                            <td className={cn('px-6 py-4 font-mono font-bold tracking-widest', lateMinutes > 0 ? 'text-amber-600' : '')}>{checkInTime}</td>
-                                            <td className="px-6 py-4 font-mono font-bold tracking-widest">{checkOutTime}</td>
-                                            <td className="px-6 py-4 text-right font-mono font-bold">{(workedHours + (record.ot_hours || 0)).toFixed(1)}h</td>
+                                            <td className="px-4 py-3.5 text-outline font-medium whitespace-nowrap">{date}</td>
+                                            <td className={cn('px-4 py-3.5 font-mono font-bold tracking-wide', lateMinutes > 0 ? 'text-amber-600' : '')}>{checkInTime}</td>
+                                            <td className="px-4 py-3.5 font-mono font-bold tracking-widest">{checkOutTime}</td>
+                                            <td className="px-4 py-3.5 text-right font-mono font-bold">{(workedHours + (record.ot_hours || 0)).toFixed(1)}h</td>
                                             <td className={cn('px-6 py-4 text-right font-black', lateMinutes > 0 ? 'text-amber-600 bg-amber-50/50' : 'text-outline-variant opacity-30')}>
                                                 {lateMinutes > 0 ? `${lateMinutes}m` : '0'}
                                             </td>
-                                            <td className="px-6 py-4 text-center">
+                                            <td className="px-4 py-3.5 text-center">
                                                 <span className={cn(
                                                     'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border shadow-sm',
                                                     status === 'CheckedOut'
                                                         ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
                                                         : status === 'CheckedIn'
-                                                        ? 'bg-amber-50 text-amber-600 border-amber-100'
-                                                        : 'bg-rose-50 text-rose-600 border-rose-100',
+                                                            ? 'bg-amber-50 text-amber-600 border-amber-100'
+                                                            : 'bg-rose-50 text-rose-600 border-rose-100',
                                                 )}>
                                                     {status === 'CheckedOut' && <CheckCircle2 size={10} />}
                                                     {status === 'CheckedIn' && <Clock size={10} />}
                                                     {status === 'MissingCheckout' && <XCircle size={10} />}
                                                     {status === 'CheckedOut' ? t('attendance:checked_out') : status === 'CheckedIn' ? t('attendance:present') : t('attendance:missing')}
                                                 </span>
-                                                {record.review_status === 'pending' && (
+                                                {record.review_status === 'pending_review' && (
                                                     <span className="ml-1.5 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300">
                                                         Cần duyệt
                                                     </span>
                                                 )}
                                                 {status === 'CheckedIn' && (
-                                                    <button 
+                                                    <button
                                                         onClick={() => handleQuickCheckout(record)}
                                                         className="ml-2 px-2 py-0.5 bg-secondary text-white rounded text-[8px] font-black uppercase hover:opacity-80 transition-opacity"
                                                     >
@@ -478,7 +467,7 @@ export default function Attendance() {
                                                     </button>
                                                 )}
                                             </td>
-                                            <td className="px-6 py-4 text-center text-outline">
+                                            <td className="px-4 py-3.5 text-center text-outline">
                                                 <div className="flex justify-center">
                                                     {record.method === 'face' && <Camera size={18} className="opacity-60" />}
                                                     {(!record.method || record.method === 'manual') && <Minus size={18} className="opacity-20" />}
@@ -494,7 +483,7 @@ export default function Attendance() {
 
                 {/* Footer / Pagination */}
                 {pagination && (
-                    <Pagination 
+                    <Pagination
                         page={pagination.page}
                         limit={pagination.limit}
                         total={pagination.total}
@@ -505,24 +494,23 @@ export default function Attendance() {
             </div>
 
             {isManualModalOpen && (
-                <ManualAttendanceModal 
-                    onClose={() => setIsManualModalOpen(false)} 
+                <ManualAttendanceModal
+                    onClose={() => setIsManualModalOpen(false)}
                     t={t}
-                    dateLocale={dateLocale}
                 />
             )}
 
             {checkoutRecord && (
-                <CheckoutModal 
-                    record={checkoutRecord} 
-                    onClose={() => setCheckoutRecord(null)} 
+                <CheckoutModal
+                    record={checkoutRecord}
+                    onClose={() => setCheckoutRecord(null)}
                 />
             )}
         </div>
     );
 }
 
-function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void, t: any, dateLocale: string }) {
+function ManualAttendanceModal({ onClose, t }: { onClose: () => void, t: TFunction }) {
     const { mutate: createAttendance, isPending } = useCreateAttendance();
     const [formData, setFormData] = useState({
         employee_id: '',
@@ -530,7 +518,7 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
         check_in: '',
         check_out: '',
     });
-    const [employees, setEmployees] = useState<any[]>([]);
+    const [employees, setEmployees] = useState<Employee[]>([]);
 
     React.useEffect(() => {
         const fetchEmployees = async () => {
@@ -547,10 +535,15 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        
+
+        if (!formData.employee_id) {
+            toast(t('attendance:select_employee') || 'Please select an employee');
+            return;
+        }
+
         const checkInDate = new Date(`${formData.work_date}T${formData.check_in}:00`);
         const checkOutDate = formData.check_out ? new Date(`${formData.work_date}T${formData.check_out}:00`) : null;
-        
+
         createAttendance({
             employee_id: formData.employee_id,
             work_date: formData.work_date,
@@ -559,11 +552,16 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
             method: 'manual'
         }, {
             onSuccess: () => {
+                toast(t('common:success') || 'Created successfully');
                 onClose();
                 window.location.reload();
             },
-            onError: (err: any) => {
-                alert(err?.response?.data?.message || t('attendance:error_load'));
+            onError: (err: ApiError) => {
+                const data = err?.response?.data || err?.response || err?.data;
+                const msg = (data?.details && Array.isArray(data.details))
+                    ? data.details.map((d) => `${d.field ? d.field + ': ' : ''}${d.message}`).join('; ')
+                    : (data?.message || err?.message || t('common:error'));
+                toast(msg);
             }
         });
     };
@@ -583,7 +581,7 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
                         <XCircle size={20} />
                     </button>
                 </div>
-                
+
                 <form onSubmit={handleSubmit} className="p-6 space-y-4">
                     <div>
                         <label className="block text-xs font-black text-outline uppercase tracking-wider mb-1.5">{t('attendance:select_employee')}</label>
@@ -597,7 +595,7 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
                             placeholder={t('attendance:select_employee')}
                         />
                     </div>
-                    
+
                     <div>
                         <label className="block text-xs font-black text-outline uppercase tracking-wider mb-1.5">{t('attendance:work_date')}</label>
                         <input
@@ -608,7 +606,7 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
                             className="w-full h-10 px-3 bg-white border border-outline-variant/30 rounded-lg text-sm font-semibold focus:border-secondary focus:ring-1 focus:ring-secondary transition-all"
                         />
                     </div>
-                    
+
                     <div className="grid grid-cols-2 gap-4">
                         <div>
                             <label className="block text-xs font-black text-outline uppercase tracking-wider mb-1.5">{t('attendance:clock_in')}</label>
@@ -631,7 +629,7 @@ function ManualAttendanceModal({ onClose, t, dateLocale }: { onClose: () => void
                             <p className="text-[10px] text-outline mt-1 italic">{t('attendance:optional')}</p>
                         </div>
                     </div>
-                    
+
                     <div className="pt-4 border-t border-outline-variant/10 flex justify-end gap-3">
                         <button
                             type="button"

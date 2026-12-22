@@ -16,6 +16,7 @@ const {
 const createCrudService = require('./crud.service');
 const AppError = require('../utils/AppError');
 const { REQUEST_STATUS } = require('../constants/workflow');
+const { overtimeType } = require('../utils/overtime');
 
 const CONTRACT_STATUS_TRANSITIONS = {
     Draft: ['Pending', 'Terminated'],
@@ -47,13 +48,13 @@ async function createHolidayOvertimes(overtimes = []) {
 
     let created = 0;
     for (const overtime of overtimes) {
-        const existing = await Overtime.findOne({
+        const existing = await Overtime.find({
             employee_id: overtime.employee_id,
             work_date: overtime.work_date,
-            type: 'Holiday',
-        }).lean();
+            status: { $in: ['Pending', 'Approved'] },
+        }).select('type').lean();
 
-        if (existing) continue;
+        if (existing.some(row => overtimeType(row.type) === 'Holiday')) continue;
         await Overtime.create(overtime);
         created += 1;
     }
@@ -234,23 +235,6 @@ module.exports = {
             sort: { createdAt: -1 },
         });
 
-        // Auto-update expired contracts on list/get
-        const originalList = service.list;
-        service.list = async (query) => {
-            // Update expired contracts before listing
-            await Contract.updateMany(
-                {
-                    status: { $in: ['Signed', 'Approved'] },
-                    $and: [
-                        { end_date: { $ne: null } },
-                        { end_date: { $lt: new Date() } },
-                    ],
-                },
-                { status: 'Terminated' }
-            );
-            return originalList(query);
-        };
-
         const originalCreate = service.create;
         service.create = async (payload) => {
             if (!payload.employee_id || !payload.start_date) {
@@ -326,17 +310,25 @@ module.exports = {
             sort: { year: -1, month: -1 },
         });
 
-        const originalRemove = service.remove;
-        service.remove = async (id) => {
-            const current = await Payroll.findById(id);
-            if (!current) {
-                throw new AppError('Payroll not found', 404);
+        async function ensureMutable(id, result) {
+            if (result) return result;
+            if (!await Payroll.exists({ _id: id })) throw new AppError('Payroll not found', 404);
+            throw new AppError('Finalized or adjusted payroll cannot be edited or deleted.', 409);
+        }
+        const mutable = id => ({ _id: id, status: 'Draft', 'applied_adjustments.0': { $exists: false } });
+        service.update = async (id, payload) => {
+            if (payload.status && payload.status !== 'Draft') throw new AppError('Use finalize instead', 409);
+            const changes = { ...payload, 'calculation_details.input_fingerprint': null };
+            if (payload.net_salary != null) {
+                const record = await Payroll.findById(id);
+                if (record?.calculation_details?.bank_payout) {
+                    changes['calculation_details.bank_payout.payout_amount'] = payload.net_salary;
+                }
             }
-            if (current.status === 'Finalized') {
-                throw new AppError('Finalized payroll records cannot be deleted.', 409);
-            }
-            return originalRemove(id);
+            return ensureMutable(id, await Payroll.findOneAndUpdate(mutable(id), { $set: changes },
+                { returnDocument: 'after', runValidators: true }).populate('employee_id'));
         };
+        service.remove = async id => ensureMutable(id, await Payroll.findOneAndDelete(mutable(id)));
 
         return service;
     })(),
@@ -370,3 +362,52 @@ module.exports = {
         sort: { detected_at: -1 },
     }),
 };
+
+// Keep administrative writes under the same lock as self-service, approval
+// and payroll generation, even when invoked outside the Express routers.
+const guard = require('./periodGuard');
+const validateLeave = require('./leaveOverlap');
+const checkOvertime = require('./overtimeDuplicates');
+const { normalizeRequest } = require('./requestWorkflow.service');
+for (const [resource, Model] of Object.entries({
+    shiftAssignment: ShiftAssignment, leaveRequest: LeaveRequest, overtime: Overtime, contract: Contract, shift: Shift,
+})) {
+    const service = module.exports[resource];
+    for (const method of ['create', 'update', 'remove', 'bulkCreate']) {
+        const write = service[method];
+        if (!write) continue;
+        service[method] = async (...args) => {
+            if (Model === Shift) return guard.withLocks([guard.CATALOG], () => write(...args));
+            const existing = method === 'update' || method === 'remove';
+            const index = existing ? 1 : 0;
+            if (args[index] && (Model === Overtime || Model === LeaveRequest)) {
+                args[index] = normalizeRequest(Model === Overtime ? 'overtime' : 'leave', args[index]);
+            }
+            const payload = args[index] || {};
+            const original = existing ? await Model.findById(args[0]).lean() : null;
+            if (existing && !original) throw new AppError('Record not found', 404);
+            if (original && payload.employee_id && String(original.employee_id) !== String(payload.employee_id)) {
+                throw new AppError('Cannot transfer a payroll input to another employee', 409);
+            }
+            const employees = payload.employee_ids || [original?.employee_id || payload.employee_id];
+            return guard.withLocks(employees, async () => {
+                if (method === 'bulkCreate') {
+                    for (const id of employees) await guard.assertOpen(id, payload.start_date, payload.end_date);
+                } else {
+                    const before = existing ? await Model.findById(args[0]).lean() : null;
+                    if (existing && !before) throw new AppError('Record not found', 404);
+                    const after = method === 'remove' ? null : { ...before, ...payload };
+                    if (Model === LeaveRequest && after) await validateLeave(after);
+                    if (Model === Overtime && after) await checkOvertime(after);
+                    for (const row of [before, after].filter(Boolean)) {
+                        if (Model === Contract) continue; // Historical pay uses the frozen contract snapshot.
+                        if (Model !== ShiftAssignment && row.status !== 'Approved') continue;
+                        await guard.assertOpen(row.employee_id, row.work_date || row.start_date, row.end_date);
+                    }
+                }
+                await guard.assertOwned();
+                return write(...args);
+            });
+        };
+    }
+}

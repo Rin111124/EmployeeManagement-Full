@@ -1,3 +1,6 @@
+import type { Department } from '@/types/records';
+import type { ScheduledEmployee } from '../types';
+import { asApiError } from '@/lib/apiError';
 import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -41,16 +44,17 @@ export function useScheduling() {
     const weekEnd = weekDays[6].toISOString().split('T')[0];
 
     const { data: rawShifts = [], isLoading: loadingShifts } = useShifts({ limit: 50 });
-    const shifts: Shift[] = Array.isArray(rawShifts) ? rawShifts : ((rawShifts as any)?.items || []);
+    const shifts: Shift[] = rawShifts ?? [];
 
-    const { data: rawAssignments = [], isLoading: loadingAssignments } = useShiftAssignments({
+    const { data: rawAssignments, isLoading: loadingAssignments } = useShiftAssignments({
         from: weekStart,
         to: weekEnd,
         limit: 100,
     });
-    const assignments: ShiftAssignment[] = Array.isArray(rawAssignments)
-        ? rawAssignments
-        : ((rawAssignments as any)?.items || []);
+    const assignments = useMemo<ShiftAssignment[]>(
+        () => rawAssignments ?? [],
+        [rawAssignments],
+    );
 
     const createShift = useCreateShift();
     const updateShift = useUpdateShift();
@@ -62,10 +66,10 @@ export function useScheduling() {
 
     const { data: empData } = useEmployees({ limit: 100 });
     const { data: rawDepts = [] } = useDepartments({ limit: 100 });
-    const departments: any[] = Array.isArray(rawDepts) ? rawDepts : ((rawDepts as any)?.items || []);
+    const departments: Department[] = rawDepts ?? [];
     const { data: timeConfig } = useTimeConfig();
 
-    let employees: any[] = [];
+    let employees: ScheduledEmployee[] = [];
     if (Array.isArray(empData)) employees = empData;
     else if (Array.isArray(empData?.items)) employees = empData.items;
     else if (Array.isArray(empData?.data)) employees = empData.data;
@@ -109,7 +113,8 @@ export function useScheduling() {
             setShowShiftForm(false);
             setEditingShiftId(null);
             setShiftFormData({ shift_name: '', start_time: '08:00', end_time: '17:00', standard_hours: 8, break_mins: 30, min_work_mins_for_break: 240 });
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
@@ -132,7 +137,8 @@ export function useScheduling() {
         try {
             await deleteShift.mutateAsync(shiftId);
             toast(t('common:success'), 'success');
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
@@ -140,7 +146,7 @@ export function useScheduling() {
     const handleAssign = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!assignModal || !assignEmpId) return;
-        if (assignModal.existing.some((item: any) => (item.employee_id?._id || item.employee_id) === assignEmpId)) {
+        if (assignModal.existing.some((item) => (item.employee_id?._id || item.employee_id) === assignEmpId)) {
             toast(t('scheduling:emp_already_assigned') || 'Employee already assigned', 'error');
             return;
         }
@@ -157,7 +163,8 @@ export function useScheduling() {
                 existing: [...assignModal.existing, newAssignment],
             });
             setAssignEmpId('');
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
@@ -167,7 +174,8 @@ export function useScheduling() {
         try {
             await deleteAssignment.mutateAsync(assignmentId);
             toast(t('common:success'), 'success');
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
@@ -179,12 +187,13 @@ export function useScheduling() {
             if (assignModal) {
                 setAssignModal({
                     ...assignModal,
-                    existing: assignModal.existing.map((item: any) =>
+                    existing: assignModal.existing.map((item) =>
                         item._id === assignmentId ? { ...item, shift_id: targetShiftId } : item
                     ),
                 });
             }
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
@@ -194,7 +203,7 @@ export function useScheduling() {
         if (!deptName) {
             setBulkData({ ...bulkData, employee_ids: employees.map((e) => e._id) });
         } else {
-            const deptEmps = employees.filter((e) => e.department === deptName || e.department?.name === deptName);
+            const deptEmps = employees.filter((e) => e.department === deptName || (typeof e.department === 'object' && e.department?.name === deptName));
             setBulkData({ ...bulkData, employee_ids: deptEmps.map((e) => e._id) });
         }
     };
@@ -204,13 +213,20 @@ export function useScheduling() {
         try {
             const res = await bulkAssign.mutateAsync(bulkData);
             const data = res?.data || res;
-            const count = data?.count ?? 0;
-            const holidaysSkipped = data?.holidays_skipped ?? 0;
+            const created = data?.created ?? data?.count ?? 0;
+            const holidaysSkipped = data?.holiday_skipped ?? data?.holidays_skipped ?? 0;
             const holidayOtCreated = data?.holiday_overtime_created ?? 0;
-            const holidayDetails = holidaysSkipped > 0
-                ? ` (${holidaysSkipped} holiday dates skipped${holidayOtCreated > 0 ? `, ${holidayOtCreated} holiday OT created` : ''})`
-                : '';
-            toast(t('common:success') + holidayDetails, 'success');
+            const existingSkipped = Math.max(0, (data?.skipped ?? 0) - holidaysSkipped);
+
+            const details: string[] = [];
+            if (created > 0) details.push(`${created} ${i18n.language === 'vi' ? 'ca được tạo' : 'shifts created'}`);
+            if (existingSkipped > 0) details.push(`${existingSkipped} ${i18n.language === 'vi' ? 'ca đã có được bỏ qua' : 'skipped (already assigned)'}`);
+            if (holidaysSkipped > 0) details.push(`${holidaysSkipped} ${i18n.language === 'vi' ? 'ngày lễ được bỏ qua' : 'holiday dates skipped'}${holidayOtCreated > 0 ? ` (${holidayOtCreated} OT)` : ''}`);
+
+            const message = details.length > 0
+                ? `${t('common:success')}: ${details.join(', ')}`
+                : t('common:success');
+            toast(message, 'success');
             setShowBulkModal(false);
             setBulkData({
                 employee_ids: [],
@@ -221,14 +237,15 @@ export function useScheduling() {
                 create_holiday_overtime: false,
             });
             setSelectedDept('');
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.response?.data?.message || err?.message || t('common:error'), 'error');
         }
     };
 
     const scheduledCount = useMemo(() => {
         const uniqueEmps = new Set(
-            assignments.map((a: any) => a.employee_id?._id || a.employee_id).filter(Boolean)
+            assignments.map((a) => a.employee_id?._id || a.employee_id).filter(Boolean)
         );
         return uniqueEmps.size;
     }, [assignments]);

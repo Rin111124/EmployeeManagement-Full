@@ -29,6 +29,10 @@ const localEmployeeSchema = new mongoose.Schema({
         sparse: true,
         index: true
     },
+    shift_ends: {
+        type: [new mongoose.Schema({ date: String, end: Date }, { _id: false })],
+        default: undefined, select: false,
+    },
     full_name: {
         type: String,
         required: true

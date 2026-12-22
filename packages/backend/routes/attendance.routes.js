@@ -2,7 +2,6 @@ const express = require('express');
 const attendanceController = require('../controllers/attendance.controller');
 const { MANAGEMENT_ROLES } = require('../constants/roles');
 const { authenticate, authorize, authorizeSelfOrRoles } = require('../middlewares/auth.middleware');
-const { verifySyncAuth } = require('../middlewares/serviceAuth.middleware');
 const validate = require('../middlewares/validate.middleware');
 const {
     checkInSchema,
@@ -17,8 +16,7 @@ const {
 
 const router = express.Router();
 
-router.post('/sync-from-device', verifySyncAuth, attendanceController.syncFromDevice);
-
+// The service endpoint is mounted with its own limiter in loaders/routes.loader.js.
 router.use(authenticate);
 
 router.post(

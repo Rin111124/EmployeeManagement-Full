@@ -42,6 +42,8 @@ jobs:
             packages/backend/package-lock.json
             packages/frontend/package-lock.json
             attendance/attendance-service/package-lock.json
+            attendance/employee-mobile-app/package-lock.json
+            attendance/mobile-app/package-lock.json
 
       - name: Backend — Install, Test & Coverage
         working-directory: packages/backend
@@ -58,6 +60,26 @@ jobs:
           NODE_ENV: test
           SYNC_SECRET: ci-sync-secret-value-at-least-32-characters
           ADMIN_URL: http://localhost:5000/api/v1
+
+      - name: Validate API contracts and attendance sync
+        run: |
+          npm run test:contracts
+          npm run test:attendance-sync
+
+      - name: Check kiosk Expo app
+        working-directory: attendance/mobile-app
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+
+      - name: Check employee Expo app
+        working-directory: attendance/employee-mobile-app
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
 
       - name: Frontend — Typecheck & Build
         working-directory: packages/frontend

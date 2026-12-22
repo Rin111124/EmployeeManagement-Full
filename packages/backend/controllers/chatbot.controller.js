@@ -1,16 +1,17 @@
 const asyncHandler = require('../utils/asyncHandler');
 const AppError = require('../utils/AppError');
-const env = require('../config/env');
 const chatbotService = require('../services/chatbot.service');
 const chatbotMetrics = require('../services/chatbotMetrics.service');
 const chatbotActionService = require('../services/chatbotAction.service');
+
+const { validateSessionId } = require('../services/hrAgent/session');
 
 const MAX_QUESTION_LENGTH = 1000;
 const MAX_HISTORY_ITEMS = 6;
 const MAX_HISTORY_ITEM_LENGTH = 1000;
 const MAX_TOTAL_INPUT_LENGTH = 4000;
 
-const ask = asyncHandler(async (req, res) => {
+function parseTurn(req) {
     const question = String(req.body?.question || '').trim();
     if (!question) {
         throw new AppError('question is required', 400);
@@ -20,6 +21,7 @@ const ask = asyncHandler(async (req, res) => {
         throw new AppError(`Câu hỏi không được vượt quá ${MAX_QUESTION_LENGTH} ký tự`, 400);
     }
 
+    const sessionId = validateSessionId(req.body?.session_id);
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
     const history = rawHistory
         .filter((h) => h && typeof h === 'object' && ['user', 'assistant'].includes(h.role) && typeof h.content === 'string')
@@ -36,8 +38,13 @@ const ask = asyncHandler(async (req, res) => {
         throw new AppError(`Tổng độ dài câu hỏi và lịch sử hội thoại vượt quá giới hạn cho phép (tối đa ${MAX_TOTAL_INPUT_LENGTH} ký tự)`, 400);
     }
 
+    return { question, history, sessionId };
+}
+
+const ask = asyncHandler(async (req, res) => {
+    const { question, history, sessionId } = parseTurn(req);
     try {
-        const result = await chatbotService.answerQuestion(question, req.user, { history });
+        const result = await chatbotService.answerQuestion(question, req.user, { history, sessionId });
 
         chatbotMetrics.recordRequest({
             intent: result.intent,
@@ -63,31 +70,7 @@ const ask = asyncHandler(async (req, res) => {
 });
 
 const stream = asyncHandler(async (req, res) => {
-    const question = String(req.body?.question || '').trim();
-    if (!question) {
-        throw new AppError('question is required', 400);
-    }
-
-    if (question.length > MAX_QUESTION_LENGTH) {
-        throw new AppError(`Câu hỏi không được vượt quá ${MAX_QUESTION_LENGTH} ký tự`, 400);
-    }
-
-    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
-    const history = rawHistory
-        .filter((h) => h && typeof h === 'object' && ['user', 'assistant'].includes(h.role) && typeof h.content === 'string')
-        .slice(-MAX_HISTORY_ITEMS)
-        .map((h) => ({
-            role: h.role,
-            content: h.content.trim().slice(0, MAX_HISTORY_ITEM_LENGTH),
-        }));
-
-    const historyTotalLength = history.reduce((sum, h) => sum + h.content.length, 0);
-    const totalInputLength = question.length + historyTotalLength;
-
-    if (totalInputLength > MAX_TOTAL_INPUT_LENGTH) {
-        throw new AppError(`Tổng độ dài câu hỏi và lịch sử hội thoại vượt quá giới hạn cho phép (tối đa ${MAX_TOTAL_INPUT_LENGTH} ký tự)`, 400);
-    }
-
+    const { question, history, sessionId } = parseTurn(req);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -97,13 +80,13 @@ const stream = asyncHandler(async (req, res) => {
     }
 
     let isAborted = false;
-    req.on('close', () => {
+    res.on('close', () => {
         isAborted = true;
     });
 
     try {
         await chatbotService.streamAnswerQuestion(question, req.user, {
-            history,
+            history, sessionId,
             abortCheck: () => isAborted,
             onMetadata: (metadata) => {
                 if (isAborted) return;
@@ -125,25 +108,14 @@ const stream = asyncHandler(async (req, res) => {
                 res.write(`event: done\ndata: ${JSON.stringify(result)}\n\n`);
                 res.end();
             },
-            onError: (err) => {
-                if (isAborted) return;
-                chatbotMetrics.recordRequest({
-                    intent: 'error',
-                    provider: 'error',
-                    isError: true,
-                    isFallback: false,
-                });
-                res.write(`event: error\ndata: ${JSON.stringify({ message: err.message || 'Lỗi streaming' })}\n\n`);
-                res.end();
-            },
         });
     } catch (error) {
-        if (!res.headersSent) {
-            throw error;
-        } else {
-            res.write(`event: error\ndata: ${JSON.stringify({ message: error.message })}\n\n`);
-            res.end();
-        }
+        chatbotMetrics.recordRequest({ intent: 'error', provider: 'error', isError: true, isFallback: false });
+        if (!res.headersSent) throw error;
+        if (isAborted) return;
+        const message = error instanceof AppError ? error.message : 'Không thể xử lý tin nhắn. Vui lòng thử lại.';
+        res.write('event: error\ndata: ' + JSON.stringify({ message }) + '\n\n');
+        res.end();
     }
 });
 

@@ -164,8 +164,8 @@ async function authenticateSocket(socket, next) {
             if (payload && payload.sub) {
                 const user = await User.findById(payload.sub)
                     .select('_id username roles is_active employee_id')
-                    .populate('employee_id', 'first_name last_name avatar employee_id');
-                if (!user || !user.is_active) {
+                    .populate('employee_id', 'first_name last_name avatar employee_id status');
+                if (!user || !user.is_active || user.employee_id?.status !== 'Active') {
                     return next(new Error('User account is inactive or not found'));
                 }
 
@@ -220,12 +220,82 @@ function registerKioskStreamHandlers(io) {
             socket.join('kiosk:all');
             socket.data.joinedKioskId = deviceId;
 
-            // Notify kiosk terminal that an admin viewer has opened the monitor
-            io.emit('kiosk:request-stream', { deviceId, active: true });
-
+            // Resolve target device to bridge ObjectId and Terminal ID
+            let terminalId = null;
+            let deviceObjId = deviceId;
+            let devName = null;
             let latestFrame = getLatestKioskFrame(deviceId);
-            if (!latestFrame) {
-                // If deviceId is ObjectId or terminalId, try fallback lookup
+
+            try {
+                const dev = await Device.findOne({
+                    $or: [
+                        ...(mongoose.isValidObjectId(deviceId) ? [{ _id: deviceId }] : []),
+                        { device_id: deviceId },
+                        { device_name: deviceId }
+                    ]
+                });
+                if (dev) {
+                    terminalId = dev.device_id || null;
+                    deviceObjId = dev._id.toString();
+                    devName = dev.device_name;
+                    socket.join(kioskRoom(deviceObjId));
+                    if (dev.device_id) socket.join(kioskRoom(dev.device_id));
+                    if (!latestFrame) {
+                        latestFrame = getLatestKioskFrame(deviceObjId) || (dev.device_id && getLatestKioskFrame(dev.device_id));
+                    }
+                }
+            } catch { }
+
+            // Notify kiosk terminal that an admin viewer has opened the monitor
+            io.emit('kiosk:request-stream', {
+                deviceId: deviceObjId,
+                terminalId: terminalId || deviceId,
+                deviceName: devName,
+                active: true,
+            });
+
+            if (latestFrame) {
+                socket.emit('kiosk:frame', latestFrame);
+            }
+        });
+
+        socket.on('kiosk:leave', async ({ deviceId } = {}) => {
+            if (!deviceId) return;
+            socket.leave(kioskRoom(deviceId));
+            let terminalId = null;
+            let deviceObjId = deviceId;
+            try {
+                const dev = await Device.findOne({
+                    $or: [
+                        ...(mongoose.isValidObjectId(deviceId) ? [{ _id: deviceId }] : []),
+                        { device_id: deviceId },
+                        { device_name: deviceId }
+                    ]
+                });
+                if (dev) {
+                    terminalId = dev.device_id || null;
+                    deviceObjId = dev._id.toString();
+                    socket.leave(kioskRoom(deviceObjId));
+                    if (dev.device_id) socket.leave(kioskRoom(dev.device_id));
+                }
+            } catch { }
+
+            const remaining = (io.sockets.adapter.rooms.get(kioskRoom(deviceObjId))?.size || 0) +
+                (terminalId ? (io.sockets.adapter.rooms.get(kioskRoom(terminalId))?.size || 0) : 0);
+            if (remaining === 0) {
+                io.emit('kiosk:request-stream', {
+                    deviceId: deviceObjId,
+                    terminalId: terminalId || deviceId,
+                    active: false,
+                });
+            }
+        });
+
+        socket.on('disconnect', async () => {
+            const deviceId = socket.data?.joinedKioskId;
+            if (deviceId) {
+                let terminalId = null;
+                let deviceObjId = deviceId;
                 try {
                     const dev = await Device.findOne({
                         $or: [
@@ -235,30 +305,19 @@ function registerKioskStreamHandlers(io) {
                         ]
                     });
                     if (dev) {
-                        latestFrame = getLatestKioskFrame(dev._id.toString()) || (dev.device_id && getLatestKioskFrame(dev.device_id));
+                        terminalId = dev.device_id || null;
+                        deviceObjId = dev._id.toString();
                     }
-                } catch {}
-            }
-            if (latestFrame) {
-                socket.emit('kiosk:frame', latestFrame);
-            }
-        });
+                } catch { }
 
-        socket.on('kiosk:leave', ({ deviceId } = {}) => {
-            if (!deviceId) return;
-            socket.leave(kioskRoom(deviceId));
-            const remaining = io.sockets.adapter.rooms.get(kioskRoom(deviceId))?.size || 0;
-            if (remaining === 0) {
-                io.emit('kiosk:request-stream', { deviceId, active: false });
-            }
-        });
-
-        socket.on('disconnect', () => {
-            const deviceId = socket.data?.joinedKioskId;
-            if (deviceId) {
-                const remaining = io.sockets.adapter.rooms.get(kioskRoom(deviceId))?.size || 0;
+                const remaining = (io.sockets.adapter.rooms.get(kioskRoom(deviceObjId))?.size || 0) +
+                    (terminalId ? (io.sockets.adapter.rooms.get(kioskRoom(terminalId))?.size || 0) : 0);
                 if (remaining === 0) {
-                    io.emit('kiosk:request-stream', { deviceId, active: false });
+                    io.emit('kiosk:request-stream', {
+                        deviceId: deviceObjId,
+                        terminalId: terminalId || deviceId,
+                        active: false,
+                    });
                 }
             }
         });
@@ -402,7 +461,7 @@ function registerChatHandlers(io) {
             try {
                 const chatService = require('../services/chat.service');
                 await chatService.markAsRead(conversationId, employeeId);
-            } catch (_err) {}
+            } catch (_err) { }
         });
 
         socket.on('message:delivered', async ({ conversationId, messageIds } = {}) => {
@@ -410,7 +469,7 @@ function registerChatHandlers(io) {
             try {
                 const chatService = require('../services/chat.service');
                 await chatService.markAsDelivered(conversationId, employeeId, { message_ids: messageIds });
-            } catch (_err) {}
+            } catch (_err) { }
         });
     });
 }
@@ -461,4 +520,8 @@ function getIo() {
     return _io;
 }
 
-module.exports = { init, getIo, publishKioskFrame, getLatestKioskFrame, authenticateSocket };
+function disconnectEmployee(employeeId) {
+    _io?.in(`user:${employeeId}`).disconnectSockets(true);
+}
+
+module.exports = { disconnectEmployee, init, getIo, publishKioskFrame, getLatestKioskFrame, authenticateSocket };

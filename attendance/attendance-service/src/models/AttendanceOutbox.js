@@ -45,6 +45,7 @@ const attendanceOutboxSchema = new mongoose.Schema({
         default: Date.now,
         index: true,
     },
+    rate_limited: Boolean,
     last_error: {
         type: String,
         default: null,
@@ -78,5 +79,7 @@ const attendanceOutboxSchema = new mongoose.Schema({
 
 // Compound index for outbox worker polling
 attendanceOutboxSchema.index({ status: 1, next_retry_at: 1 });
+attendanceOutboxSchema.index({ next_retry_at: 1, rate_limited: 1 },
+    { partialFilterExpression: { rate_limited: true } });
 
 module.exports = mongoose.models.AttendanceOutbox || mongoose.model('AttendanceOutbox', attendanceOutboxSchema);

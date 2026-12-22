@@ -60,10 +60,10 @@ export default function Header({
   });
 
   const statusColor = isReady 
-    ? '#10B981' // Emerald
+    ? '#6EE7B7' // Emerald
     : (isConnecting || isUnauthorized)
-      ? '#F59E0B' // Amber
-      : '#EF4444'; // Rose
+      ? '#FFD280' // Amber
+      : '#FFABB6'; // Rose
 
   const statusBg = isReady
     ? 'rgba(16, 185, 129, 0.12)'
@@ -97,7 +97,7 @@ export default function Header({
         {/* Brand / Title */}
         <View style={styles.leftSection}>
           <View style={styles.logoBadge}>
-            <ScanFace color="#38BDF8" size={22} />
+            <ScanFace color="#FFFFFF" size={21} />
           </View>
           <View style={styles.titleWrapper}>
             <Text style={styles.brandTitle} numberOfLines={1}>SECURE KIOSK</Text>
@@ -142,7 +142,7 @@ export default function Header({
               activeOpacity={0.7}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             >
-              <Camera color="#38BDF8" size={18} />
+              <Camera color="#96C4FF" size={18} />
             </TouchableOpacity>
           )}
 
@@ -153,7 +153,7 @@ export default function Header({
             activeOpacity={0.7}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
-            <Settings color="#38BDF8" size={20} />
+            <Settings color="#96C4FF" size={20} />
           </TouchableOpacity>
         </View>
       </View>
@@ -169,100 +169,108 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 999,
     elevation: 40,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingHorizontal: 8,
+    paddingBottom: 0,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
-    borderRadius: 20,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    backgroundColor: 'rgba(10, 30, 55, 0.97)',
+    borderRadius: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.1)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.18,
     shadowRadius: 12,
-    elevation: 8,
+    elevation: 5,
+    width: '100%',
+    maxWidth: 940,
+    alignSelf: 'center',
   },
   leftSection: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginRight: 8,
+    gap: 4,
+    marginRight: 4,
+    flexGrow: 1,
   },
   titleWrapper: {
-    flex: 1,
     justifyContent: 'center',
   },
   logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
+    width: 30,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#215FE0',
+    borderWidth: 0,
+    borderColor: 'rgba(128, 183, 255, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   brandTitle: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0,
   },
   brandSubtitle: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 11,
     fontWeight: '500',
     marginTop: 1,
   },
   rightSection: {
-    flexShrink: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 4,
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
+    gap: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 5,
+    borderRadius: 10,
     borderWidth: 1,
+    flexShrink: 1,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   statusDot: {
-    width: 6,
-    height: 6,
+    width: 4,
+    height: 4,
     borderRadius: 3,
   },
   statusLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 0.3,
+    letterSpacing: 0,
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 13,
   },
   settingsBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(56, 189, 248, 0.15)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(56, 189, 248, 0.4)',
+    borderRadius: 12,
+    backgroundColor: '#1C3A60',
+    borderWidth: 1,
+    borderColor: '#35557D',
     alignItems: 'center',
     justifyContent: 'center',
   },
   cameraToggleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#1C3A60',
+    borderWidth: 1,
+    borderColor: '#35557D',
     alignItems: 'center',
     justifyContent: 'center',
   },

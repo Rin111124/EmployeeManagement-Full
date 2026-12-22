@@ -115,7 +115,7 @@ async function verifyLoginOTP(tempToken, codeOrRecovery, context = {}) {
         .select('+password_hash +two_factor_secret +two_factor_recovery_codes +two_factor_temp_token')
         .populate('employee_id');
 
-    if (!user) {
+    if (!user?.is_active || user.employee_id?.status !== 'Active') {
         throw new AppError('2FA session has expired or is invalid. Please log in again.', 401);
     }
 

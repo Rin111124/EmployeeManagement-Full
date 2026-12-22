@@ -100,10 +100,17 @@ function validateLiveness(payload) {
         return { valid: false, reason: 'Missing liveness payload' };
     }
 
-    if (payload.is_live === false && payload.liveness?.method !== 'disabled') {
+    if (payload.expected_action && payload.expected_action !== 'none' && !payload.ai_attestation) {
+        return { valid: false, reason: 'Missing active challenge evidence' };
+    }
+    if (payload.is_live === false) {
         return { valid: false, reason: 'Face failed liveness verification (Spoof attempt detected)' };
     }
 
+    if (payload.liveness_score != null && (!Number.isFinite(payload.liveness_score) ||
+        payload.liveness_score < 0 || payload.liveness_score > 1)) {
+        return { valid: false, reason: 'Invalid liveness score' };
+    }
     if (typeof payload.liveness_score === 'number') {
         const MIN_LIVENESS_SCORE = Number.parseFloat(process.env.LIVENESS_THRESHOLD) || 0.60;
         if (payload.liveness_score < MIN_LIVENESS_SCORE) {
@@ -147,14 +154,46 @@ function validateLiveness(payload) {
     return { valid: true };
 }
 
+const DEFAULT_CONFIDENCE_THRESHOLD = (() => {
+    const parsed = Number.parseFloat(process.env.CONFIDENCE_THRESHOLD);
+    return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : 0.52;
+})();
+
+// Keep templates inside the attendance service. Yield to the event loop between batches.
+async function rankCandidates(embedding, candidates) {
+    let bestMatch = null;
+    let maxSimilarity = -Infinity;
+    let secondBestSimilarity = -Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+        if (i && i % 512 === 0) await new Promise(resolve => setImmediate(resolve));
+        const candidate = candidates[i];
+        let score;
+        try {
+            score = cosineSimilarity(embedding, candidate.embedding);
+        } catch {
+            continue;
+        }
+        if (!Number.isFinite(score)) continue;
+        if (score > maxSimilarity) {
+            secondBestSimilarity = maxSimilarity;
+            maxSimilarity = score;
+            bestMatch = candidate.employee;
+        } else if (score > secondBestSimilarity) {
+            secondBestSimilarity = score;
+        }
+    }
+    return { bestMatch, maxSimilarity: bestMatch ? maxSimilarity : -1, secondBestSimilarity };
+}
+
+const margin = Number(process.env.MIN_MATCH_MARGIN);
 module.exports = {
+    rankCandidates,
+    MIN_MATCH_MARGIN: margin > 0 && margin < 1 ? margin : 0.05,
     cosineSimilarity,
     validateEmbedding,
     validateLiveness,
-    /** Minimum cosine similarity to consider two embeddings a match (InsightFace buffalo_l). */
-    CONFIDENCE_THRESHOLD: 0.45,
-    /** P1-BIO-07: Maximum candidate vectors sent to AI service in a single matching batch. */
-    MAX_CANDIDATES_PER_INFERENCE: 2000,
+    /** Minimum cosine similarity to consider two embeddings a match (InsightFace buffalo_l). Default: 0.52 */
+    CONFIDENCE_THRESHOLD: DEFAULT_CONFIDENCE_THRESHOLD,
 };
 
 

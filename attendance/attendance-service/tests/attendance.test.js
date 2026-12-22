@@ -57,6 +57,10 @@ test('enroll stores face embedding and recognition creates check-in/check-out', 
     assert.equal(checkIn.body.action, 'check-in');
     assert.equal(checkIn.body.employee.employee_id, 'emp-001');
 
+    const repeat = await request(app).post('/api/attendance/recognize')
+        .send({ embedding, device_id: 'CAM-001', idempotency_key: 'second-scan-001' }).expect(200);
+    assert.equal(repeat.body.duplicate, true);
+    await Attendance.updateOne({ employee_id: 'emp-001' }, { check_in: new Date(Date.now() - 3600000) });
     const checkOut = await request(app)
         .post('/api/attendance/recognize')
         .send({ embedding, device_id: 'CAM-001' })
@@ -71,7 +75,7 @@ test('enroll stores face embedding and recognition creates check-in/check-out', 
     assert.equal(record.device_id, 'CAM-001');
 });
 
-test('recognition closes latest open record even when check-in was on previous day', async () => {
+test('a forgotten check-in from three days ago is flagged instead of being paired', async () => {
     const embedding = unitEmbedding(8);
 
     await request(app)
@@ -90,7 +94,7 @@ test('recognition closes latest open record even when check-in was on previous d
         .expect(200);
 
     const record = await Attendance.findOne({ employee_id: 'emp-night-001' });
-    record.check_in = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    record.check_in = new Date(Date.now() - 72 * 60 * 60 * 1000);
     await record.save();
 
     const checkOut = await request(app)
@@ -98,11 +102,13 @@ test('recognition closes latest open record even when check-in was on previous d
         .send({ embedding, device_id: 'CAM-001' })
         .expect(200);
 
-    assert.equal(checkOut.body.action, 'check-out');
-
-    const records = await Attendance.find({ employee_id: 'emp-night-001' });
-    assert.equal(records.length, 1);
-    assert.ok(records[0].check_out);
+    assert.equal(checkOut.body.action, 'check-in');
+    const records = await Attendance.find({ employee_id: 'emp-night-001' }).sort({ check_in: 1 });
+    assert.equal(records.length, 2);
+    assert.equal(records[0].pairing_closed, true);
+    assert.equal(records[0].review_status, 'pending');
+    assert.ok(!records[0].check_out);
+    assert.equal(records[1].pairing_closed, false);
 });
 
 test('recognition rejects invalid payload and unknown embeddings', async () => {
@@ -139,19 +145,25 @@ test('recognition reports when no employee faces are enrolled', async () => {
 test('employee sync restores face embeddings from admin payload', async () => {
     const embedding = unitEmbedding(4);
 
-    await request(app)
-        .post('/api/sync/employees')
-        .set('x-sync-secret', process.env.SYNC_SECRET)
-        .send({
-            employees: [{
-                employee_id: 'emp-sync-001',
-                employee_code: 'EMP-SYNC-001',
-                full_name: 'Synced Employee',
-                status: 'Active',
-                face_embedding: embedding,
-            }],
-        })
-        .expect(200);
+    const crypto = require('node:crypto');
+    const { encryptJSON } = require('../src/utils/cryptoVault');
+    const body = JSON.stringify({
+        employees: [{
+            employee_id: 'emp-sync-001', department: null,
+            employee_code: 'EMP-SYNC-001', full_name: 'Synced Employee',
+            status: 'Active', face_embedding_ciphertext: encryptJSON(embedding),
+        }],
+    });
+    const timestamp = String(Date.now());
+    const hash = crypto.createHash('sha256').update(body).digest('hex');
+    const signature = crypto.createHmac('sha256', process.env.SYNC_SECRET)
+        .update(timestamp + ':' + hash).digest('hex');
+    const send = data => request(app).post('/api/sync/employees')
+        .set('x-sync-timestamp', timestamp).set('x-sync-signature', signature)
+        .type('json').send(data);
+    await send(body.replace('Synced', 'Other')).expect(401);
+    await send(body).expect(200);
+    await send(body).expect(409);
 
     const synced = await LocalEmployee.findOne({ employee_id: 'emp-sync-001' });
     assert.ok(synced);
@@ -286,6 +298,7 @@ test('Phase 2: offline queue policy puts unverified records into pending_review'
             device_id: 'CAM-OFFLINE-01',
             is_offline: true,
             offline_captured_at: capturedTime,
+            idempotency_key: 'offline-001',
         })
         .expect(200);
 
@@ -298,6 +311,16 @@ test('Phase 2: offline queue policy puts unverified records into pending_review'
     assert.equal(savedRecord.status, 'pending_review');
     assert.equal(savedRecord.review_status, 'pending');
     assert.equal(savedRecord.is_offline, true);
+    const retry = await request(app).post('/api/attendance/recognize').send({
+        embedding, device_id: 'CAM-OFFLINE-01', is_offline: true, offline_captured_at: capturedTime,
+        idempotency_key: 'offline-001',
+    }).expect(200);
+    assert.equal(retry.body.duplicate, true);
+    const exit = await request(app).post('/api/attendance/recognize')
+        .send({ embedding, device_id: 'CAM-OFFLINE-01' }).expect(200);
+    assert.equal(exit.body.action, 'check-out');
+    assert.equal(exit.body.review_status, 'pending');
+    assert.equal((await Attendance.findById(savedRecord._id)).is_offline, true);
 });
 
 test('Phase 2: rate limiter restricts excessive challenge requests', async () => {
@@ -317,3 +340,108 @@ test('Phase 2: rate limiter restricts excessive challenge requests', async () =>
     assert.equal(limited, true, 'Rate limiter should have triggered 429 status');
 });
 
+
+test('Ambiguous high scores do not create an attendance entry, including offline submissions', async () => {
+    const embedding = unitEmbedding(1);
+    for (const id of ['person-1', 'person-2']) {
+        await LocalEmployee.create({ employee_id: id, full_name: id, face_embedding: embedding });
+    }
+    for (const is_offline of [false, true]) {
+        const res = await request(app).post('/api/attendance/recognize')
+            .send({ embedding, device_id: 'CAM-001', is_offline }).expect(409);
+        assert.equal(res.body.code, 'AMBIGUOUS_FACE');
+        assert.equal(res.body.employee, undefined);
+    }
+    await request(app).post('/api/attendance/recognize')
+        .send({ embedding, device_id: 'CAM-001', is_live: false, monitoring_mode: true }).expect(403);
+    assert.equal(await Attendance.countDocuments(), 0);
+});
+
+test('Global top two include employees after the old 2000-template cutoff', async () => {
+    const { rankCandidates } = require('../src/utils/faceMatching');
+    const similar = { embedding: unitEmbedding(2), employee: 'runner' };
+    const pool = Array(2001).fill(similar);
+    pool.push({ employee: 'winner', embedding: unitEmbedding(1) });
+    const ranked = await rankCandidates(unitEmbedding(1), pool);
+    assert.equal(ranked.bestMatch, 'winner');
+    assert.ok(ranked.secondBestSimilarity > 0 && ranked.secondBestSimilarity < ranked.maxSimilarity);
+});
+
+test('A server-selected action can complete a check-in with evidence for that action', async t => {
+    const { createAiAttestation } = require('../src/utils/aiAttestation');
+    const env = require('../src/config/env');
+    const oldMode = process.env.ACTIVE_LIVENESS_MODE;
+    const oldSecret = env.aiAttestationSecret;
+    t.after(() => {
+        if (oldMode == null) delete process.env.ACTIVE_LIVENESS_MODE;
+        else process.env.ACTIVE_LIVENESS_MODE = oldMode;
+        env.aiAttestationSecret = oldSecret;
+    });
+    env.aiAttestationSecret = 'test-only-kiosk-service-signing-secret';
+    process.env.ACTIVE_LIVENESS_MODE = 'always';
+    const embedding = unitEmbedding(7);
+    const device_id = 'KIOSK-ACTIVE-01';
+    await LocalEmployee.create({ employee_id: 'active-1', full_name: 'Active test', face_embedding: embedding });
+    const issued = await request(app).post('/api/attendance/challenge').send({ device_id }).expect(201);
+    const { challenge_token, action_required } = issued.body;
+    assert.ok(['turn_left', 'turn_right', 'nod'].includes(action_required));
+    const result = { embedding, is_live: true, liveness_score: 0.98, liveness: { method: 'rgb-pad-model' },
+        action_challenge: { required: action_required, verified: true } };
+    const ai_attestation = createAiAttestation(result, env.aiAttestationSecret, Date.now(), undefined, device_id, challenge_token);
+    const response = await request(app).post('/api/attendance/recognize')
+        .send({ ...result, device_id, challenge_token, ai_attestation, action_required }).expect(200);
+    assert.equal(response.body.action, 'check-in');
+});
+
+test('Late offline scan is retained as a review event and never opens a second interval', async () => {
+    const embedding = unitEmbedding(9);
+    const employee_id = 'out-of-order';
+    await LocalEmployee.create({ employee_id, employee_code: employee_id, full_name: 'Order Test', status: 'Active', face_embedding: embedding });
+    const scan = data => request(app).post('/api/attendance/recognize').send({ device_id: 'KIOSK', embedding, ...data });
+    await scan({ idempotency_key: 'actual-online' }).expect(200);
+    const late = { idempotency_key: 'old-offline', is_offline: true,
+        offline_captured_at: new Date(Date.now() - 3600000).toISOString() };
+    const result = await scan(late).expect(200);
+    assert.equal(result.body.action, 'review');
+    assert.match(result.body.review_reason, /SCAN_OUT_OF_ORDER/);
+    assert.equal((await scan(late).expect(200)).body.duplicate, true);
+    assert.equal(await Attendance.countDocuments({ employee_id, check_out: null }), 1);
+});
+
+test('Simultaneous kiosk scans cannot create multiple active entries', async () => {
+    const embedding = unitEmbedding(10);
+    const employee_id = 'two-kiosks';
+    await LocalEmployee.create({ employee_id, employee_code: employee_id, full_name: 'Race Test', status: 'Active', face_embedding: embedding });
+    const results = await Promise.all(['A', 'B'].map(device => request(app).post('/api/attendance/recognize')
+        .send({ device_id: 'CAM-' + device, embedding, idempotency_key: 'simultaneous-' + device })));
+    assert.equal(results.filter(r => r.body.action === 'check-in').length, 1);
+    assert.ok(results.every(r => [200, 409].includes(r.status)));
+    assert.equal(await Attendance.countDocuments({ employee_id, check_out: null }), 1);
+});
+
+test('Synced shift deadline overrides the default duration cap and overnight scans can still close', async () => {
+    const employee_id = 'scheduled';
+    const embedding = unitEmbedding(12);
+    const now = Date.now();
+    const start = new Date(now - 8 * 3600000);
+    const date = new Date(+start + 7 * 3600000).toISOString().slice(0, 10);
+    await LocalEmployee.create({ employee_id, employee_code: employee_id, full_name: 'Shift Test', status: 'Active',
+        face_embedding: embedding, shift_ends: [{ date, end: new Date(now - 5 * 3600000) }] });
+    const row = await Attendance.create({ employee_id, check_in: start, device_id: 'CAM-1' });
+    const scan = () => request(app).post('/api/attendance/recognize').send({ device_id: 'CAM-1', embedding }).expect(200);
+    await scan();
+    const stale = await Attendance.findById(row._id);
+    assert.equal(stale.pairing_closed, true);
+    assert.equal(stale.review_status, 'pending');
+    assert.ok(!stale.check_out);
+
+    await Attendance.deleteMany({ employee_id });
+    const entry = new Date('2026-01-08T15:00:00Z');
+    await LocalEmployee.updateOne({ employee_id }, { shift_ends: [{ date: '2026-01-08', end: new Date('2026-01-08T23:00:00Z') }] });
+    await Attendance.create({ employee_id, check_in: entry, device_id: 'CAM-1' });
+    const exit = await request(app).post('/api/attendance/recognize').send({
+        device_id: 'CAM-1', embedding, is_offline: true, offline_captured_at: '2026-01-08T23:00:00Z',
+        idempotency_key: 'overnight-clock-out',
+    }).expect(200);
+    assert.equal(exit.body.action, 'check-out');
+});

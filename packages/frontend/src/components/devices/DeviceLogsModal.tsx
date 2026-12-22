@@ -1,10 +1,11 @@
+import type { Device } from '@/services/device.service';
 import React from 'react';
-import { X, Clock, User, Calendar, MapPin, Activity } from 'lucide-react';
+import { X, Clock, User, Calendar, Activity } from 'lucide-react';
 import { useAttendanceHistory } from '../../hooks/useAttendance';
 import { format } from 'date-fns';
 
 interface DeviceLogsModalProps {
-  device: any;
+  device: Device;
   onClose: () => void;
 }
 
@@ -16,7 +17,7 @@ export default function DeviceLogsModal({ device, onClose }: DeviceLogsModalProp
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
        <div className="bg-white rounded-[2rem] w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-in zoom-in-95">
-         
+
          {/* Header */}
          <div className="px-8 py-6 border-b border-slate-100 flex justify-between items-center bg-slate-50 shrink-0">
            <div>
@@ -51,13 +52,12 @@ export default function DeviceLogsModal({ device, onClose }: DeviceLogsModalProp
              </div>
            ) : (
              <div className="space-y-4">
-               {logs.map((log: any, index: number) => {
+               {logs.map((log, index: number) => {
                  const emp = log.employee_id || {};
-                 const isCheckIn = log.status === 'CheckedIn';
-                 
+
                  return (
                    <div key={log._id || index} className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-4">
-                     
+
                      <div className="flex items-center gap-4">
                        <div className="w-12 h-12 rounded-full bg-slate-50 flex items-center justify-center border border-slate-100 shrink-0">
                          {emp.avatar ? (
@@ -83,20 +83,20 @@ export default function DeviceLogsModal({ device, onClose }: DeviceLogsModalProp
                          <div className="flex items-center gap-2 mt-1">
                            <Clock size={14} className="text-slate-400" />
                            <span className="text-xs font-mono font-medium text-slate-500">
-                             IN: {log.check_in ? format(new Date(log.check_in), 'HH:mm') : '--:--'} 
-                             {' '}|{' '} 
+                             IN: {log.check_in ? format(new Date(log.check_in), 'HH:mm') : '--:--'}
+                             {' '}|{' '}
                              OUT: {log.check_out ? format(new Date(log.check_out), 'HH:mm') : '--:--'}
                            </span>
                          </div>
                        </div>
-                       
+
                        <div className={`px-4 py-2 rounded-xl font-black text-[10px] uppercase tracking-widest shrink-0 ${
                          log.status === 'CheckedOut' ? 'bg-slate-100 text-slate-600' : 'bg-blue-50 text-blue-600'
                        }`}>
                          {log.status === 'CheckedIn' ? 'In Progress' : 'Completed'}
                        </div>
                      </div>
-                     
+
                    </div>
                  );
                })}

@@ -45,7 +45,7 @@ function salaryWords(amount) {
 
 async function getCompanyInfo() {
     const companySetting = await Setting.findOne({ key: 'company_info' });
-    const company = companySetting?.value || {
+    const company = {
         name: 'Cong ty Co phan Cong nghe Antigravity',
         name_en: 'Antigravity Technology Joint Stock Company',
         address: 'Thanh Hoa, Viet Nam',
@@ -56,6 +56,7 @@ async function getCompanyInfo() {
         position_en: 'Director',
         phone: '024.1234.5678',
         brand_color: '#1a3c6e',
+        ...(companySetting?.value || {}),
     };
 
     return {
@@ -160,6 +161,7 @@ function contractFrameAncestors() {
 
 const generateContractDocument = asyncHandler(async (req, res) => {
     const contract = await loadContract(req.params.id);
+    await require('../services/employeeScope').check(req.user, contract.employee_id);
     const company = await getCompanyInfo();
     const data = buildContractData(contract, company);
     const markdown = contractGenerator.generateMarkdownContract(data);
@@ -185,6 +187,7 @@ const generateContractDocument = asyncHandler(async (req, res) => {
 
 const generateContractHtml = asyncHandler(async (req, res) => {
     const contract = await loadContract(req.params.id);
+    await require('../services/employeeScope').check(req.user, contract.employee_id);
     const company = await getCompanyInfo();
     const data = buildContractData(contract, company);
 
@@ -228,7 +231,8 @@ const updateStatus = asyncHandler(async (req, res) => {
         throw new AppError(`Invalid contract status transition: ${current.status} -> ${status}`, 400);
     }
 
-    const contract = await Contract.findByIdAndUpdate(id, { status }, { returnDocument: 'after', runValidators: true });
+    await require('../services/employeeScope').check(req.user, current.employee_id);
+    const contract = await require('../services/adminResources.service').contract.update(id, { status });
     res.status(200).json({
         success: true,
         data: contract,

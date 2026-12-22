@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { StyleSheet, View, StatusBar, Text, TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking } from 'react-native';
+import { StyleSheet, View, ScrollView, StatusBar, Text, TouchableOpacity, ActivityIndicator, useWindowDimensions, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Camera as CameraIcon, Settings as SettingsIcon } from 'lucide-react-native';
-import { attendanceApi, deviceApi, getDefaultApiConfig, hasConfiguredApiEnv, updateApiConfig, probeHost, discoverServerHost } from '../src/services/api';
+import { attendanceApi, deviceApi, getDefaultApiConfig, updateApiConfig, probeHost, discoverServerHost } from '../src/services/api';
 import { initSocket, disconnectSocket, getSocket, reconnectSocketWithToken } from '../src/services/socket';
 import { capturePhotoFeatures, deletePhoto } from '../src/services/capturePhotoFeatures';
+import { randomUUID } from 'expo-crypto';
 import { offlineQueue } from '../src/services/offlineQueue';
+import { requireScanReceipt } from '../src/services/queueStorage.mjs';
 
 // Import các thành phần
 import Header from '../src/components/ui/Header';
@@ -69,9 +71,11 @@ export default function Index() {
   const [permission, requestPermission] = useCameraPermissions();
   const [state, setState] = useState(TerminalState.IDLE);
   const [error, setError] = useState(null);
+  const [scanPrompt, setScanPrompt] = useState('');
   const [cameraError, setCameraError] = useState(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [permissionError, setPermissionError] = useState(null);
+  const [queueStatus, setQueueStatus] = useState(null);
   const [recognizedEmployee, setRecognizedEmployee] = useState(null);
   const [isSettingsVisible, setIsSettingsVisible] = useState(false);
   const [isRegModalVisible, setIsRegModalVisible] = useState(false);
@@ -126,7 +130,7 @@ export default function Index() {
     if (isDiscoveringRef.current) return; // prevent concurrent scans
     isDiscoveringRef.current = true;
     setConnectionStatus('connecting');
-    debugLog('[AUTO-DISCOVERY] Current host is offline, scanning network for active server...');
+    debugLog('[AUTO-DISCOVERY] Current host is offline, checking Expo host...');
     try {
       const discovered = await discoverServerHost();
       if (discovered.success && discovered.host) {
@@ -244,7 +248,13 @@ export default function Index() {
         const onStreamRequest = (payload) => {
           if (!isMounted) return;
           const targetTerminal = config.terminalId || 'CAM-042';
-          if (!payload?.deviceId || payload.deviceId === targetTerminal || payload.deviceId === 'kiosk:all') {
+          const matches =
+            !payload?.deviceId ||
+            payload.deviceId === 'kiosk:all' ||
+            payload.deviceId === targetTerminal ||
+            payload.terminalId === targetTerminal;
+
+          if (matches) {
             const active = Boolean(payload?.active);
             debugLog('[STREAM] Live stream request changed:', active);
             setIsLiveStreamRequested(active);
@@ -278,7 +288,7 @@ export default function Index() {
       if (cleanupSocket) cleanupSocket();
       disconnectSocket();
     };
-  }, [config.adminUrl, checkDeviceAuth]);
+  }, [config.adminUrl, config.terminalId, checkDeviceAuth]);
 
   // Heartbeat probe định kỳ kiểm tra backend (mỗi 8 giây)
   // When the current host is dead it automatically re-runs network discovery.
@@ -416,22 +426,30 @@ export default function Index() {
     }
   };
 
-  const captureEmbedding = async (challengeToken = null, actionRequired = null) => {
-    const result = await capturePhotoFeatures(cameraRef, config, challengeToken, actionRequired);
+  const captureEmbedding = async (challengeToken = null, actionRequired = null, onPrompt = null) => {
+    const result = await capturePhotoFeatures(cameraRef, config, challengeToken, actionRequired, onPrompt);
     if (!Array.isArray(result?.embedding)) {
       throw new Error('AI service did not return an embedding');
     }
     return result;
   };
 
-  // Tự động đồng bộ hàng đợi ngoại tuyến khi có kết nối mạng trở lại
   useEffect(() => {
-    if (connectionStatus === 'connected') {
-      offlineQueue.flushQueue(attendanceApi).catch((err) => {
+    let mounted = true;
+    const sync = async () => {
+      try {
+        if (connectionStatus === 'connected' && isDeviceAuthorized) await offlineQueue.flushQueue(attendanceApi);
+        const status = await offlineQueue.getStatus();
+        if (mounted) setQueueStatus(status);
+      } catch (err) {
         debugLog('[OFFLINE_QUEUE] Auto-flush background notice:', err.message);
-      });
-    }
-  }, [connectionStatus]);
+        if (mounted) setQueueStatus({ unavailable: true });
+      }
+    };
+    sync();
+    const timer = setInterval(sync, 30000);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [connectionStatus, isDeviceAuthorized]);
 
   const startScan = async () => {
     if (!isDeviceAuthorized) {
@@ -439,6 +457,7 @@ export default function Index() {
       return;
     }
 
+    setScanPrompt('Nhìn thẳng và giữ yên khuôn mặt');
     setState(TerminalState.SCANNING);
     setError(null);
     setRecognizedEmployee(null);
@@ -451,41 +470,48 @@ export default function Index() {
       const challengeToken = challengeRes?.challenge_token || null;
       const actionRequired = challengeRes?.action_required || 'none';
 
-      featureResult = await captureEmbedding(challengeToken, actionRequired);
+      featureResult = await captureEmbedding(challengeToken, actionRequired, setScanPrompt);
+      const capturedAt = new Date().toISOString();
       const embedding = featureResult.embedding;
       const livenessPayload = {
+        idempotency_key: randomUUID(),
         liveness_score: featureResult.liveness_score,
         is_live: featureResult.is_live,
         ai_attestation: featureResult.ai_attestation,
         challenge_token: challengeToken,
         action_required: actionRequired,
-        action_verified: featureResult.action_challenge?.verified ?? true,
+        action_verified: featureResult.action_challenge?.verified === true,
       };
 
       try {
-        const result = await attendanceApi.recognizeAndCheck(embedding, config.terminalId, livenessPayload);
-
-        if (result && result.success) {
-          setRecognizedEmployee(result.employee);
-          setState(TerminalState.SUCCESS);
-          setSystemInfo(prev => ({ ...prev, status: 'OPERATIONAL' }));
-          return;
-        }
+        const result = requireScanReceipt(
+          await attendanceApi.recognizeAndCheck(embedding, config.terminalId, livenessPayload)
+        );
+        setRecognizedEmployee({
+          ...result.employee,
+          statusLabel: result.duplicate ? 'LƯỢT QUÉT ĐÃ GHI NHẬN'
+            : result.review_status === 'pending' ? 'CHỜ NHÂN SỰ KIỂM TRA'
+            : result.action === 'check-out' ? 'ĐÃ GHI GIỜ RA'
+            : result.action === 'check-in' ? 'ĐÃ GHI GIỜ VÀO' : 'ĐÃ HOÀN TẤT',
+          message: result.message,
+        });
+        setState(TerminalState.SUCCESS);
+        setSystemInfo(prev => ({ ...prev, status: 'OPERATIONAL' }));
       } catch (apiErr) {
-        const errMessage = String(apiErr?.message || '').toLowerCase();
-        const isNetworkDrop = !apiErr?.response || errMessage.includes('khong the ket noi') || errMessage.includes('network');
-
-        if (isNetworkDrop) {
+        const status = apiErr?.response?.status;
+        if (!apiErr?.response || status >= 500 || [408, 429].includes(status) ||
+            ['SCAN_RETRY', 'NO_ENROLLED_FACE'].includes(apiErr?.response?.data?.code)) {
           // Lưu vào hàng đợi ngoại tuyến (Offline Queue) để chống mất dữ liệu giờ cao điểm
           await offlineQueue.enqueue({
             embedding,
             deviceId: config.terminalId,
             livenessPayload,
-            capturedAt: new Date().toISOString(),
+            capturedAt,
           });
 
           setRecognizedEmployee({
-            full_name: 'Ghi nhận ngoại tuyến',
+            full_name: 'Chờ đồng bộ với máy chủ',
+            statusLabel: 'ĐÃ LƯU TRÊN THIẾT BỊ',
             employee_code: 'OFFLINE_SAVED',
             message: 'Đã lưu cục bộ an toàn, sẽ tự động đồng bộ khi có mạng',
           });
@@ -504,7 +530,9 @@ export default function Index() {
       const serverDetail = err?.response?.data?.message || err?.message || '';
       const message = isLivenessFailed
         ? (serverDetail || 'Phát hiện hình ảnh / màn hình không hợp lệ. Vui lòng đứng trước camera bằng người thật.')
-        : (err?.message || 'Không nhận diện được khuôn mặt');
+        : !featureResult && !err?.response
+          ? 'Chưa ghi nhận công. Kiểm tra mạng và camera, quét lại hoặc yêu cầu nhân sự chấm bù.'
+          : (err?.message || 'Không nhận diện được khuôn mặt');
       setError({
         code: isLivenessFailed ? '0x33' : mapErrorCode(message),
         message,
@@ -585,18 +613,18 @@ export default function Index() {
 
   if (!permission) {
     return (
-      <View style={styles.permissionContainer}>
+      <ScrollView contentContainerStyle={styles.permissionContainer}>
         <StatusBar barStyle="light-content" />
         <View style={styles.permissionCard}>
           <View style={styles.permissionIconBadge}>
-            <CameraIcon color="#38BDF8" size={40} />
+            <CameraIcon color="#96C4FF" size={40} />
           </View>
           <Text style={styles.permissionTitle}>ĐANG KIỂM TRA CAMERA</Text>
           <Text style={styles.permissionSubtext}>
             Nếu trạng thái quyền không tải được, hãy yêu cầu lại hoặc mở cài đặt ứng dụng.
           </Text>
           {permissionError ? <Text style={styles.permissionErrorText}>{permissionError}</Text> : null}
-          <ActivityIndicator size="small" color="#38BDF8" style={styles.permissionSpinner} />
+          <ActivityIndicator size="small" color="#96C4FF" style={styles.permissionSpinner} />
           <TouchableOpacity
             style={styles.permissionBtn}
             onPress={() => {
@@ -621,7 +649,7 @@ export default function Index() {
             onPress={() => setIsSettingsVisible(true)}
             activeOpacity={0.7}
           >
-            <SettingsIcon color="#94A3B8" size={16} />
+            <SettingsIcon color="#BED0E6" size={16} />
             <Text style={styles.permissionSettingsText}>Cấu hình máy chủ</Text>
           </TouchableOpacity>
         </View>
@@ -635,17 +663,17 @@ export default function Index() {
             setIsSettingsVisible(false);
           }}
         />
-      </View>
+      </ScrollView>
     );
   }
 
   if (!permission.granted) {
     return (
-      <View style={styles.permissionContainer}>
+      <ScrollView contentContainerStyle={styles.permissionContainer}>
         <StatusBar barStyle="light-content" />
         <View style={styles.permissionCard}>
           <View style={styles.permissionIconBadge}>
-            <CameraIcon color="#38BDF8" size={40} />
+            <CameraIcon color="#96C4FF" size={40} />
           </View>
           <Text style={styles.permissionTitle}>YÊU CẦU QUYỀN CAMERA</Text>
           <Text style={styles.permissionSubtext}>
@@ -663,7 +691,7 @@ export default function Index() {
             onPress={() => setIsSettingsVisible(true)}
             activeOpacity={0.7}
           >
-            <SettingsIcon color="#94A3B8" size={16} />
+            <SettingsIcon color="#BED0E6" size={16} />
             <Text style={styles.permissionSettingsText}>Mở Cấu Hình Máy Chủ</Text>
           </TouchableOpacity>
         </View>
@@ -678,7 +706,7 @@ export default function Index() {
             setIsSettingsVisible(false);
           }}
         />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -701,7 +729,7 @@ export default function Index() {
         />
       ) : (
         <View style={styles.cameraError}>
-          <CameraIcon color="#F87171" size={40} />
+          <CameraIcon color="#FFADBA" size={40} />
           <Text style={styles.cameraErrorTitle}>Không mở được camera</Text>
           <Text style={styles.cameraErrorText}>{cameraError}</Text>
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 18, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -711,7 +739,7 @@ export default function Index() {
             }} style={styles.cameraRetryButton}>
               <Text style={styles.cameraRetryText}>Thử mở lại</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={toggleCameraFacing} style={[styles.cameraRetryButton, { backgroundColor: '#0284C7' }]}>
+            <TouchableOpacity onPress={toggleCameraFacing} style={[styles.cameraRetryButton, { backgroundColor: '#215FE0' }]}>
               <Text style={[styles.cameraRetryText, { color: '#FFF' }]}>
                 Đổi sang {cameraFacing === 'front' ? 'Camera Sau' : 'Camera Trước'}
               </Text>
@@ -744,7 +772,7 @@ export default function Index() {
               availableHeight={height - Math.max(insets.top + 8, 16) - (compactLayout ? 54 : 64) - Math.max(insets.bottom + 8, 16) - (36)}
             />
           )}
-          {state === TerminalState.SCANNING && <ScanningState />}
+          {state === TerminalState.SCANNING && <ScanningState prompt={scanPrompt} />}
           {state === TerminalState.SUCCESS && (
             <SuccessState
               employee={recognizedEmployee}
@@ -807,6 +835,18 @@ export default function Index() {
         onToggleCameraFacing={toggleCameraFacing}
       />
 
+      {state === TerminalState.IDLE && queueStatus && (queueStatus.unavailable || queueStatus.waiting > 0 || queueStatus.issues?.length > 0) && (
+        <View style={styles.queueNotice} pointerEvents="none">
+          <Text style={styles.queueText}>
+            {queueStatus.unavailable ? 'Không đọc được hàng đợi. Báo quản lý thiết bị.' :
+              [queueStatus.waiting && (queueStatus.waiting + ' lượt chờ đồng bộ'),
+                queueStatus.expiring && (queueStatus.expiring + ' lượt sắp hết hạn'),
+                queueStatus.issues.length && (queueStatus.issues.length + ' lượt cần đối soát • gần nhất ' +
+                    new Date(queueStatus.issues.at(-1).capturedAt).toLocaleString('vi-VN'))].filter(Boolean).join('  ·  ')}
+          </Text>
+        </View>
+      )}
+
       {/* Modals */}
       <SettingsModal
         visible={isSettingsVisible}
@@ -837,19 +877,21 @@ export default function Index() {
 }
 
 const styles = StyleSheet.create({
+  queueNotice: { position: 'absolute', top: '15%', alignSelf: 'center', maxWidth: '94%', backgroundColor: '#422006', padding: 9, borderRadius: 8, zIndex: 15 },
+  queueText: { color: '#fef3c7', fontWeight: '600', textAlign: 'center' },
   container: {
     flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0C1D36',
   },
   permissionContainer: {
-    flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0C1D36',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: 16,
+    flexGrow: 1,
   },
   permissionLoadingText: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 14,
     marginTop: 16,
     fontWeight: '500',
@@ -865,63 +907,64 @@ const styles = StyleSheet.create({
   },
   permissionCard: {
     width: '100%',
-    maxWidth: 380,
-    backgroundColor: 'rgba(30, 41, 59, 0.95)',
-    borderRadius: 24,
-    padding: 28,
+    maxWidth: 440,
+    backgroundColor: '#102B50',
+    borderRadius: 18,
+    padding: 20,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: 'rgba(128, 183, 255, 0.3)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 8,
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 5,
   },
   permissionIconBadge: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+    width: 66,
+    height: 66,
+    borderRadius: 18,
+    backgroundColor: 'rgba(128, 183, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
     borderWidth: 1.5,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+    borderColor: 'rgba(128, 183, 255, 0.35)',
   },
   permissionTitle: {
     color: '#F8FAFC',
     fontSize: 18,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.2,
     marginBottom: 10,
     textAlign: 'center',
   },
   permissionSubtext: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 14,
     lineHeight: 22,
     textAlign: 'center',
     marginBottom: 24,
   },
   permissionBtn: {
-    backgroundColor: '#0284C7',
+    backgroundColor: '#215FE0',
     paddingVertical: 14,
-    paddingHorizontal: 32,
-    borderRadius: 16,
+    paddingHorizontal: 12,
+    borderRadius: 12,
     width: '100%',
     alignItems: 'center',
-    shadowColor: '#0284C7',
+    shadowColor: '#102340',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
+    shadowOpacity: 0.16,
     shadowRadius: 12,
     elevation: 4,
   },
   permissionBtnText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
     letterSpacing: 0.5,
+    textAlign: 'center',
   },
   permissionSettingsBtn: {
     flexDirection: 'row',
@@ -932,9 +975,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   permissionSettingsText: {
-    color: '#94A3B8',
-    fontSize: 13,
+    color: '#BED0E6',
+    fontSize: 14,
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
   },
   cameraBackground: {
     // kept for backward compat — no longer used in JSX but kept to avoid lint error
@@ -942,7 +987,7 @@ const styles = StyleSheet.create({
   },
   cameraScrim: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.25)',
+    backgroundColor: 'rgba(6, 19, 42, 0.30)',
     zIndex: 1,
     elevation: 1,
   },
@@ -955,7 +1000,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 28,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0C1D36',
     zIndex: 15,
     elevation: 15,
   },
@@ -976,10 +1021,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 18,
     borderRadius: 10,
-    backgroundColor: '#1E293B',
+    backgroundColor: '#19385E',
   },
   cameraRetryText: {
-    color: '#38BDF8',
+    color: '#96C4FF',
     fontWeight: '700',
   },
   main: {
@@ -1005,19 +1050,20 @@ const styles = StyleSheet.create({
   approvalCard: {
     width: '85%',
     maxWidth: 400,
-    backgroundColor: 'rgba(15, 23, 42, 0.94)',
-    padding: 24,
-    borderRadius: 24,
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
+    padding: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
+    borderColor: 'rgba(128, 183, 255, 0.3)',
     alignItems: 'center',
     gap: 14,
   },
   approvalTitle: {
-    color: '#38BDF8',
+    color: '#96C4FF',
     fontSize: 16,
     fontWeight: '800',
     letterSpacing: 0.5,
+    textAlign: 'center',
   },
   approvalSubtext: {
     color: '#CBD5E1',
@@ -1026,19 +1072,22 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   approvalCheckBtn: {
-    backgroundColor: '#38BDF8',
+    backgroundColor: '#215FE0',
     paddingVertical: 12,
     paddingHorizontal: 24,
-    borderRadius: 14,
+    borderRadius: 12,
     marginTop: 6,
+    shadowColor: '#102340',
+    shadowOpacity: 0.16,
   },
   approvalCheckText: {
-    color: '#0F172A',
+    color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 13,
+    textAlign: 'center',
   },
   approvalCancelText: {
-    color: '#94A3B8',
+    color: '#BED0E6',
     fontSize: 12,
     fontWeight: '600',
     marginTop: 4,

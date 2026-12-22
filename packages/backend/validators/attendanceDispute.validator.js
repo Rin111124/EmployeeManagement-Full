@@ -18,11 +18,13 @@ const createDisputeSchema = Joi.object({
 });
 
 const reviewDisputeSchema = Joi.object({
+    expected_attendance: Joi.object({ id: objectId.required(), updated_at: Joi.date().required() }).allow(null),
     review_note: Joi.string().trim().allow('', null).optional(),
 });
 
 const listDisputeQuerySchema = Joi.object({
     ...paginationQuery,
+    search: Joi.string().trim().max(100),
     status: Joi.string().valid('Pending', 'Approved', 'Rejected', 'Cancelled').optional(),
     employee_id: objectId.optional(),
     from: Joi.date().optional(),

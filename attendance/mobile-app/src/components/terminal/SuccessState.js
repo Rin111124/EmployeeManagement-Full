@@ -73,23 +73,23 @@ export default function SuccessState({ employee, onReset }) {
         >
           <View style={styles.statusHeader}>
             <ShieldCheck color="#10B981" size={17} />
-            <Text style={styles.statusHeaderText}>ĐIỂM DANH THÀNH CÔNG</Text>
+            <Text style={styles.statusHeaderText}>{employee?.statusLabel || 'ĐIỂM DANH THÀNH CÔNG'}</Text>
           </View>
 
           <Text style={styles.employeeName} numberOfLines={1}>
-            {employee?.full_name || 'Nhân Viên'}
+            {employee?.full_name || employee?.message || 'Nhân viên'}
           </Text>
 
           <View style={styles.detailsRow}>
             {employee?.employee_id && (
               <View style={styles.detailBadge}>
-                <User color="#94A3B8" size={13} />
+                <User color="#BED0E6" size={13} />
                 <Text style={styles.detailText}>{employee.employee_id}</Text>
               </View>
             )}
 
             <View style={styles.detailBadge}>
-              <Clock color="#94A3B8" size={13} />
+              <Clock color="#BED0E6" size={13} />
               <Text style={styles.detailText}>{timeString} • {dateString}</Text>
             </View>
           </View>
@@ -124,7 +124,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     shadowColor: '#10B981',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.7,
+    shadowOpacity: 0.25,
     shadowRadius: 24,
     elevation: 8,
   },
@@ -147,8 +147,8 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   resultCard: {
-    backgroundColor: 'rgba(15, 23, 42, 0.92)',
-    borderRadius: 24,
+    backgroundColor: 'rgba(12, 32, 59, 0.96)',
+    borderRadius: 18,
     paddingVertical: 16,
     paddingHorizontal: 20,
     borderWidth: 1,
@@ -156,9 +156,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     shadowColor: '#10B981',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 18,
-    elevation: 10,
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 5,
   },
   statusHeader: {
     flexDirection: 'row',
@@ -167,15 +167,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   statusHeaderText: {
-    color: '#10B981',
-    fontSize: 12,
+    color: '#6EE7B7',
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 1,
   },
   employeeName: {
     color: '#FFFFFF',
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
     letterSpacing: 0.3,
     marginBottom: 8,
@@ -200,8 +200,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.06)',
   },
   detailText: {
-    color: '#CBD5E1',
-    fontSize: 12,
+    color: '#E3EDFA',
+    fontSize: 13,
     fontWeight: '600',
   },
   recordedBanner: {
@@ -216,8 +216,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16, 185, 129, 0.25)',
   },
   recordedText: {
-    color: '#34D399',
-    fontSize: 11,
+    color: '#86EFCA',
+    fontSize: 12,
     fontWeight: '700',
   },
 });

@@ -153,11 +153,14 @@ async function seedVietnamHolidays(userId, targetYear = new Date().getUTCFullYea
     return results;
 }
 
+const guard = require('./periodGuard');
+const editCalendar = operation => (...args) => guard.withLocks([guard.CATALOG], () => operation(...args));
+
 module.exports = {
     getHolidayDatesInRange,
     listHolidays,
-    createHoliday,
-    updateHoliday,
-    deleteHoliday,
-    seedVietnamHolidays,
+    createHoliday: editCalendar(createHoliday),
+    updateHoliday: editCalendar(updateHoliday),
+    deleteHoliday: editCalendar(deleteHoliday),
+    seedVietnamHolidays: editCalendar(seedVietnamHolidays),
 };

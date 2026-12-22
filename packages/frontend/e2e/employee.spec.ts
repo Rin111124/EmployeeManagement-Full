@@ -62,15 +62,11 @@ test.describe('Employee Management', () => {
         await navigateToEmployees(page);
 
         // Find add/create button
-        const addBtn = page.getByRole('button', { name: /add|create|new|thêm|tạo/i }).first();
+        const addBtn = page.getByRole('button', { name: /add.*employee|thêm.*nhân viên/i }).first();
         await addBtn.click();
 
         // A form or modal should appear
-        const formVisible = await page.locator('form, [role="dialog"], [data-testid="employee-form"]')
-            .first()
-            .isVisible({ timeout: 5_000 })
-            .catch(() => false);
-        expect(formVisible).toBeTruthy();
+        await expect(page.locator('form input[name="employee_code"]')).toBeVisible();
     });
 
     test('navigation menu shows Employees section', async ({ page }) => {

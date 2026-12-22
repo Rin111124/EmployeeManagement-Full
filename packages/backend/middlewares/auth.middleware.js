@@ -4,14 +4,17 @@ const env = require('../config/env');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
-const authenticate = asyncHandler(async (req, res, next) => {
+const verifiedToken = Symbol('verifiedAccessToken');
+
+// Only verify the signed claims here. Authorization, revocation and account state
+// are always checked by authenticate, even when the limiter has read the subject.
+function verifiedAccessToken(req) {
+    if (req[verifiedToken]) return req[verifiedToken];
     const authHeader = req.headers.authorization || '';
     const [scheme, token] = authHeader.split(' ');
     const accessToken = (scheme === 'Bearer' && token ? token : null) || req.cookies?.accessToken;
 
-    if (!accessToken) {
-        throw new AppError('Authentication token is required', 401);
-    }
+    if (!accessToken) return null;
 
     let payload;
     try {
@@ -26,6 +29,14 @@ const authenticate = asyncHandler(async (req, res, next) => {
         throw new AppError('Invalid authentication token', 401);
     }
 
+    req[verifiedToken] = { accessToken, payload };
+    return req[verifiedToken];
+}
+
+const authenticate = asyncHandler(async (req, res, next) => {
+    const credentials = verifiedAccessToken(req);
+    if (!credentials) throw new AppError('Authentication token is required', 401);
+    const { accessToken, payload } = credentials;
     if (payload.jti) {
         const blacklisted = await TokenBlacklist.exists({ token_id: payload.jti });
         if (blacklisted) {
@@ -35,7 +46,10 @@ const authenticate = asyncHandler(async (req, res, next) => {
 
     const user = await User.findById(payload.sub).populate('employee_id');
 
-    if (!user || !user.is_active) {
+    // A legacy account with no employee link can still receive the chatbot's
+    // restricted response. A deleted or inactive linked employee cannot sign in.
+    const linked = user?.employee_id || user?.populated('employee_id');
+    if (!user?.is_active || (linked && user.employee_id?.status !== 'Active')) {
         throw new AppError('User is not authorized', 401);
     }
 
@@ -117,6 +131,7 @@ const require2FA = (req, res, next) => {
 };
 
 module.exports = {
+    verifiedAccessToken,
     authenticate,
     authorize,
     authorizeSelfOrRoles,

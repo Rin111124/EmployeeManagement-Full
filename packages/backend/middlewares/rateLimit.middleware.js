@@ -1,5 +1,6 @@
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const env = require('../config/env');
+const { verifiedAccessToken } = require('./auth.middleware');
 
 /**
  * Rate limiter cho login endpoint — dùng IP vì user chưa authenticated.
@@ -16,18 +17,31 @@ const loginLimiter = rateLimit({
     },
 });
 
-/**
- * Rate limiter chung cho authenticated API routes.
- * keyGenerator dùng user ID (sau khi authenticate) để tránh việc 1 IP
- * bị throttle oan vì nhiều user đằng sau NAT/proxy.
- * Fallback về IP nếu chưa authenticate.
- */
+const attendanceSyncLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: env.syncRateLimitMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Attendance sync rate limit exceeded. Retry later.' },
+});
+
+// The global middleware runs before route-level authentication. Never use a
+// decoded but unverified JWT, an employee ID in the body or a device header.
 const apiLimiter = rateLimit({
     windowMs: 60 * 1000,     // 1 phút
     limit: 300,               // 300 requests/phút/user
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => req.user?._id?.toString() || ipKeyGenerator(req.ip),
+    keyGenerator: (req) => {
+        try {
+            const subject = verifiedAccessToken(req)?.payload.sub;
+            if (typeof subject === 'string' && subject) return 'account:' + subject;
+        } catch (error) {
+            if (error.statusCode !== 401) throw error;
+            // Invalid credentials share the anonymous quota. The route handles the 401.
+        }
+        return ipKeyGenerator(req.ip);
+    },
     skip: (req) => req.method === 'OPTIONS',
     message: {
         success: false,
@@ -110,6 +124,7 @@ module.exports = {
     loginLimiter,
     loginAccountLimiter,
     apiLimiter,
+    attendanceSyncLimiter,
     deviceEnrollmentLimiter,
     chatSyncLimiter,
     chatbotLimiter,

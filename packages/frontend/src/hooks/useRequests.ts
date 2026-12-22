@@ -2,11 +2,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 
 // Leave Requests
-export function useLeaveRequests(params?: Record<string, any>) {
+export function useLeaveRequests(params?: Record<string, unknown>) {
     return useQuery({
         queryKey: ['leave-requests', params],
         queryFn: async () => {
-            const query = new URLSearchParams(params as any).toString();
+            const query = new URLSearchParams(params as Record<string, string>).toString();
             const res = await api.apiGet(`/leave-requests${query ? '?' + query : ''}`);
             const data = res?.data || res || {};
             const items = data?.items || data?.data || data;
@@ -21,7 +21,7 @@ export function useLeaveRequests(params?: Record<string, any>) {
 export function useCreateLeaveRequest() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => api.apiPost('/leave-requests', payload),
+        mutationFn: (payload: object) => api.apiPost('/leave-requests', payload),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['leave-requests'] }),
     });
 }
@@ -51,11 +51,11 @@ export function useDeleteLeaveRequest() {
 }
 
 // Overtime
-export function useOvertimeRequests(params?: Record<string, any>) {
+export function useOvertimeRequests(params?: Record<string, unknown>) {
     return useQuery({
         queryKey: ['overtime', params],
         queryFn: async () => {
-            const query = new URLSearchParams(params as any).toString();
+            const query = new URLSearchParams(params as Record<string, string>).toString();
             const res = await api.apiGet(`/overtime${query ? '?' + query : ''}`);
             const data = res?.data || res || {};
             const items = data?.items || data?.data || data;
@@ -70,7 +70,7 @@ export function useOvertimeRequests(params?: Record<string, any>) {
 export function useCreateOvertime() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => api.apiPost('/overtime', payload),
+        mutationFn: (payload: object) => api.apiPost('/overtime', payload),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['overtime'] }),
     });
 }
@@ -78,7 +78,7 @@ export function useCreateOvertime() {
 export function useCreateBulkOvertime() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => api.apiPost('/overtime/bulk', payload),
+        mutationFn: (payload: object) => api.apiPost('/overtime/bulk', payload),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['overtime'] }),
     });
 }
@@ -126,7 +126,7 @@ export function useBiometricRequests() {
 export function useUpdateBiometricRequest() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, status }: { id: string; status: string }) => 
+        mutationFn: ({ id, status }: { id: string; status: string }) =>
             api.apiPatch(`/biometric-requests/${id}`, { status }),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['biometric-requests'] }),
     });

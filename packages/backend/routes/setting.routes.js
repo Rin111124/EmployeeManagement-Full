@@ -19,5 +19,6 @@ router.get('/:key', settingController.getSettingByKey);
 
 // Chỉ Admin/HR được sửa cấu hình chấm công
 router.put('/time_config', authorize(ROLES.ADMIN, ROLES.HR), settingController.updateTimeConfig);
+router.put('/company_info', authorize(ROLES.ADMIN, ROLES.HR), settingController.updateCompanyInfo);
 
 module.exports = router;

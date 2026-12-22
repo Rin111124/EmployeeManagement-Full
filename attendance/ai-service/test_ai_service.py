@@ -1,6 +1,9 @@
 import os
 import io
 import unittest
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
+import numpy as np
 from fastapi.testclient import TestClient
 import main
 from main import app, MAX_IMAGE_BYTES
@@ -107,70 +110,69 @@ class TestAIService(unittest.TestCase):
         self.assertIn("liveness_pad", data)
         self.assertTrue(data["liveness_pad"]["enabled"])
 
-    def test_liveness_heuristic_texture_eval(self):
-        import numpy as np
-        import main
-        from main import evaluate_face_liveness
+    @staticmethod
+    def _pad_sample():
+        image = np.random.default_rng(12).integers(80, 180, (150, 150, 3), dtype=np.uint8)
+        face = SimpleNamespace(bbox=[20, 20, 120, 120], det_score=0.95,
+                               normed_embedding=np.ones(512) / np.sqrt(512))
+        return image, face
 
-        class MockFace:
-            def __init__(self):
-                self.bbox = [20, 20, 120, 120]
-                self.det_score = 0.95
+    @patch.object(main, "_ENVIRONMENT", "development")
+    @patch.object(main, "_pad_session", None)
+    def test_liveness_heuristic_texture_eval_in_development(self):
+        result = main.evaluate_face_liveness(*self._pad_sample())
+        self.assertEqual(result["method"], "heuristic-texture-color")
+        self.assertGreaterEqual(result["score"], 0.60)
+        self.assertEqual(result["is_live"], result["score"] >= main.LIVENESS_THRESHOLD)
+        health = client.get("/health").json()
+        self.assertEqual(health["status"], "healthy")
+        self.assertEqual(health["liveness_pad"]["mode"], result["method"])
 
-        # Test heuristic when PAD model session is bypassed
-        old_session = main._pad_session
-        try:
-            main._pad_session = None
-            img = np.random.randint(80, 180, (150, 150, 3), dtype=np.uint8)
-            result = evaluate_face_liveness(img, MockFace())
-            self.assertIn("is_live", result)
-            self.assertIn("score", result)
-            self.assertGreaterEqual(result["score"], 0.60)
-            self.assertEqual(result["method"], "heuristic-texture-color")
-        finally:
-            main._pad_session = old_session
+    @patch.object(main, "_pad_session", None)
+    def test_production_rejects_missing_pad_session(self):
+        # Simulate losing a session after startup, even on a textured image.
+        for environment in ("production", "prod"):
+            with self.subTest(environment=environment), patch.object(main, "_ENVIRONMENT", environment):
+                result = main.evaluate_face_liveness(*self._pad_sample())
+                self.assertFalse(result["is_live"])
+                self.assertEqual(result["score"], 0.0)
+                self.assertEqual(result["method"], "fail-closed-no-model")
+                health = client.get("/health").json()
+                self.assertEqual(health["status"], "degraded")
+                self.assertFalse(health["liveness_pad"]["model_loaded"])
+                self.assertEqual(health["liveness_pad"]["mode"], result["method"])
+
+    @patch.object(main, "_ENVIRONMENT", "production")
+    @patch.object(main, "_pad_session", None)
+    def test_production_missing_pad_returns_503_without_evidence(self):
+        image, face = self._pad_sample()
+        photo = main.cv2.imencode(".jpg", image)[1].tobytes()
+        with patch.object(main.face_app, "get", return_value=[face]):
+            response = client.post("/extract-features", files={"file": ("face.jpg", photo, "image/jpeg")})
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("embedding", response.json())
+        self.assertNotIn("ai_attestation", response.json())
 
     def test_liveness_onnx_pad_model_inference(self):
-        import numpy as np
-        import main
-        from main import evaluate_face_liveness
+        if main._pad_session is None:
+            self.skipTest("Real ONNX PAD model is not installed")
+        image, face = self._pad_sample()
+        result = main.evaluate_face_liveness(np.full_like(image, 128), face)
+        self.assertFalse(result["is_live"])
+        self.assertLess(result["score"], 0.50)
+        self.assertEqual(result["method"], "rgb-pad-model")
+        self.assertIn("p_replay", result["details"])
 
-        class MockFace:
-            def __init__(self):
-                self.bbox = [20, 20, 120, 120]
-                self.det_score = 0.95
-
-        if main._pad_session is not None:
-            # 1. Flat screen / uniform display attack must be detected and rejected
-            flat_img = np.full((150, 150, 3), 128, dtype=np.uint8)
-            result = evaluate_face_liveness(flat_img, MockFace())
-            self.assertFalse(result["is_live"])
-            self.assertLess(result["score"], 0.50)
-            self.assertEqual(result["method"], "rgb-pad-model")
-            self.assertIn("details", result)
-            self.assertIn("p_replay", result["details"])
-
-            # 2. Mock genuine face response from ONNX session
-            class MockSession:
-                def get_inputs(self):
-                    class Inp:
-                        name = "input"
-                        shape = [1, 3, 80, 80]
-                    return [Inp()]
-                def run(self, _, __):
-                    # Logits where index 1 (live) has highest value
-                    return [np.array([[-2.0, 3.5, -1.5]], dtype=np.float32)]
-
-            old_sess = main._pad_session
-            try:
-                main._pad_session = MockSession()
-                test_img = np.random.randint(80, 180, (150, 150, 3), dtype=np.uint8)
-                mock_res = evaluate_face_liveness(test_img, MockFace())
-                self.assertTrue(mock_res["is_live"])
-                self.assertGreaterEqual(mock_res["score"], 0.70)
-                self.assertGreaterEqual(mock_res["details"]["p_live"], 0.90)
-            finally:
-                main._pad_session = old_sess
+    def test_liveness_accepts_high_confidence_onnx_output(self):
+        session = Mock()
+        session.get_inputs.return_value = [SimpleNamespace(name="input", shape=[1, 3, 80, 80])]
+        session.run.return_value = [np.array([[-2.0, 3.5, -1.5]], dtype=np.float32)]
+        with patch.object(main, "_pad_session", session), patch.object(main, "LIVENESS_THRESHOLD", 0.70):
+            result = main.evaluate_face_liveness(*self._pad_sample())
+        self.assertTrue(result["is_live"])
+        self.assertEqual(result["method"], "rgb-pad-model")
+        self.assertGreaterEqual(result["score"], 0.70)
+        self.assertGreaterEqual(result["details"]["p_live"], 0.90)
 
     def test_liveness_screen_recapture_or_blur_spoof(self):
         import numpy as np
@@ -201,26 +203,13 @@ class TestAIService(unittest.TestCase):
         self.assertFalse(result["is_live"])
         self.assertEqual(result["method"], "invalid-crop")
 
-    def test_liveness_disabled_returns_true(self):
-        import numpy as np
-        import main
-        from main import evaluate_face_liveness
-
-        class MockFace:
-            def __init__(self):
-                self.bbox = [20, 20, 120, 120]
-                self.det_score = 0.95
-
-        old_enabled = main.LIVENESS_ENABLED
-        try:
-            main.LIVENESS_ENABLED = False
-            img = np.zeros((150, 150, 3), dtype=np.uint8)
-            result = evaluate_face_liveness(img, MockFace())
-            self.assertTrue(result["is_live"])
-            self.assertEqual(result["score"], 1.0)
-            self.assertEqual(result["method"], "disabled")
-        finally:
-            main.LIVENESS_ENABLED = old_enabled
+    @patch.object(main, "_ENVIRONMENT", "development")
+    @patch.object(main, "LIVENESS_ENABLED", False)
+    def test_liveness_disabled_in_development(self):
+        result = main.evaluate_face_liveness(*self._pad_sample())
+        self.assertTrue(result["is_live"])
+        self.assertEqual(result["score"], 1.0)
+        self.assertEqual(result["method"], "disabled")
 
     def test_extract_features_multiframe_mismatch(self):
         # Corrupt/invalid secondary image produces 422
@@ -304,6 +293,66 @@ class TestAIService(unittest.TestCase):
         ver_nod, metric_nod, reason_nod = _verify_active_challenge(MockFaceTurn1(), dummy_img, MockFaceNod2(), dummy_img, "nod")
         self.assertTrue(ver_nod)
         self.assertGreaterEqual(abs(metric_nod), 5.0)
+
+    def test_pad_errors_and_subthreshold_dominant_class_are_not_accepted(self):
+        session = Mock()
+        session.get_inputs.return_value = [SimpleNamespace(name="test", shape=[1, 3, 80, 80])]
+        face = SimpleNamespace(bbox=[20, 20, 140, 140], det_score=0.93)
+        img = np.random.default_rng(43).integers(20, 220, (180, 180, 3), dtype=np.uint8)
+        with patch.object(main, "_pad_session", session), patch.object(main, "LIVENESS_ENABLED", True), \
+                patch.object(main, "LIVENESS_THRESHOLD", 0.70):
+            for output in ([0, 1, 0], [np.nan], [], [1.1]):
+                session.run.return_value = [np.array(output)]
+                self.assertFalse(main.evaluate_face_liveness(img, face)["is_live"])
+            session.run.side_effect = RuntimeError("unavailable")
+            result = main.evaluate_face_liveness(img, face)
+            self.assertFalse(result["is_live"])
+            self.assertEqual(result["method"], "pad-inference-error")
+
+    def test_capture_quality_and_single_person(self):
+        img = np.random.default_rng(1).integers(0, 255, (250, 250, 3), dtype=np.uint8)
+        photo = main.cv2.imencode(".jpg", img)[1].tobytes()
+        face = SimpleNamespace(bbox=[45, 45, 155, 155], det_score=0.95,
+                               normed_embedding=np.ones(512) / np.sqrt(512))
+        for detections in ([face, face], [SimpleNamespace(bbox=[0, 0, 10, 10])], []):
+            with patch.object(main.face_app, "get", return_value=detections):
+                res = client.post("/extract-features", files={"file": ("face.jpg", photo, "image/jpeg")})
+                self.assertEqual(res.status_code, 422)
+                self.assertNotIn("embedding", res.json())
+        for quality in [{"lighting": {"is_low_light": True}}, {"sharpness": 0},
+                        {"pose": {"warning": "extreme_angle"}}, {"lighting": {"is_glare": True}}]:
+            with self.assertRaises(main.HTTPException):
+                main.quality_check(quality)
+
+    def test_second_frame_failure_or_wrong_direction_never_returns_evidence(self):
+        image = np.zeros((200, 200, 3), dtype=np.uint8)
+        face = SimpleNamespace(det_score=0.9, normed_embedding=np.ones(512) / np.sqrt(512),
+                               kps=np.array([[60, 50], [100, 50], [80, 80], [68, 90], [92, 90]]))
+        moved = SimpleNamespace(**vars(face))
+        moved.kps = face.kps.copy()
+        moved.kps[2, 0] += 10
+        self.assertTrue(main._verify_active_challenge(face, image, moved, image, "turn_left")[0])
+        self.assertFalse(main._verify_active_challenge(face, image, moved, image, "turn_right")[0])
+        good = (face, {"is_live": True, "score": 0.99, "method": "rgb-pad-model"}, [face], image)
+        bad = (face, {"is_live": False, "score": 0.60, "method": "rgb-pad-model"}, [face], image)
+        files = {key: ("capture.jpg", b"mock", "image/jpeg") for key in ("file", "secondary_file")}
+        for second, expected in [(bad, 422), (RuntimeError("failed"), 503), (good, 200)]:
+            with patch.object(main, "_extract_face_and_liveness", side_effect=[good, second]):
+                res = client.post("/extract-features", files=files)
+                self.assertEqual(res.status_code, expected)
+                if expected != 200:
+                    self.assertNotIn("embedding", res.json())
+                    self.assertNotIn("ai_attestation", res.json())
+
+    def test_match_normalizes_candidates_and_reports_second_score(self):
+        payload = {"query_embedding": [3.0] + [0.0] * 511, "candidates": [
+            {"id": "runner", "embedding": [100.0, 100.0] + [0.0] * 510},
+            {"id": "first", "embedding": [2.0] + [0.0] * 511}]}
+        response = client.post("/compute-match", json=payload).json()
+        self.assertEqual(response["match"]["id"], "first")
+        self.assertAlmostEqual(response["second_best_score"], 1 / np.sqrt(2))
+        payload["query_embedding"] = [0.0] * 512
+        self.assertEqual(client.post("/compute-match", json=payload).status_code, 400)
 
     def test_ai_rate_limiter_ip_and_global_bounds(self):
         import asyncio

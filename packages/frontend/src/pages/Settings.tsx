@@ -1,5 +1,7 @@
+import type { Shift } from '@/features/scheduling/types';
+import { asApiError } from '@/lib/apiError';
 import React, { useState, useEffect } from 'react';
-import { useTimeConfig, useUpdateTimeConfig } from '../hooks/useSettings';
+import { useTimeConfig, useUpdateTimeConfig, useCompanyInfo, useUpdateCompanyInfo } from '../hooks/useSettings';
 import { useDeleteShift, useShifts, useUpdateShift } from '../hooks/useShifts';
 import { Loader2, Save, Clock, Moon, CalendarRange, Globe, Plus, Trash2, Download } from 'lucide-react';
 import toast from '../lib/toast';
@@ -11,9 +13,11 @@ import SecuritySettings from '../components/SecuritySettings';
 export default function Settings() {
     const { t, i18n } = useTranslation();
     const { data: config, isLoading: isLoadingConfig } = useTimeConfig();
+    const { data: savedCompanyInfo } = useCompanyInfo();
     const { data: shifts = [], isLoading: isLoadingShifts } = useShifts();
-    
+
     const updateConfig = useUpdateTimeConfig();
+    const updateCompanyInfo = useUpdateCompanyInfo();
     const updateShift = useUpdateShift();
     const deleteShift = useDeleteShift();
 
@@ -27,16 +31,35 @@ export default function Settings() {
         holidays: [] as Array<{ date: string; name: string }>,
     });
 
-    const [localShifts, setLocalShifts] = useState<any[]>([]);
+    const [localShifts, setLocalShifts] = useState<Shift[]>([]);
     const [isBackingUp, setIsBackingUp] = useState(false);
     const [isRestoring, setIsRestoring] = useState(false);
     const [restoreFile, setRestoreFile] = useState<File | null>(null);
+    const [companyInfo, setCompanyInfo] = useState({
+        representative: 'Nguyen Van A', representative_en: 'Nguyen Van A', position: 'Giam doc', position_en: 'Director',
+    });
 
     useEffect(() => {
         if (config) {
             setFormData(prev => ({ ...prev, ...config }));
         }
     }, [config]);
+
+    useEffect(() => {
+        if (savedCompanyInfo) {
+            setCompanyInfo(prev => ({ ...prev, ...savedCompanyInfo }));
+        }
+    }, [savedCompanyInfo]);
+
+    const handleSaveCompanyInfo = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try {
+            await updateCompanyInfo.mutateAsync(companyInfo);
+            toast(t('settings:save_success'));
+        } catch {
+            toast(t('settings:save_error'));
+        }
+    };
 
     useEffect(() => {
         if (shifts.length > 0) {
@@ -68,13 +91,13 @@ export default function Settings() {
         });
     };
 
-    const handleShiftChange = (index: number, field: string, value: any) => {
+    const handleShiftChange = (index: number, field: string, value: string | number) => {
         const updated = [...localShifts];
         updated[index] = { ...updated[index], [field]: value };
         setLocalShifts(updated);
     };
 
-    const handleDeleteShift = async (shift: any) => {
+    const handleDeleteShift = async (shift: Shift) => {
         const confirmed = window.confirm(`${t('common:confirm')}: ${shift.shift_name}?`);
         if (!confirmed) return;
 
@@ -82,7 +105,8 @@ export default function Settings() {
             await deleteShift.mutateAsync(shift._id);
             setLocalShifts((current) => current.filter((item) => item._id !== shift._id));
             toast(t('common:success'));
-        } catch (err: any) {
+        } catch (cause) {
+            const err = asApiError(cause);
             toast(err?.message || t('common:error'));
         }
     };
@@ -115,7 +139,7 @@ export default function Settings() {
             }
 
             toast(t('settings:save_success'));
-        } catch (err) {
+        } catch {
             toast(t('settings:save_error'));
         }
     };
@@ -146,7 +170,7 @@ export default function Settings() {
             link.remove();
             URL.revokeObjectURL(url);
             toast(t('settings:backup_success'));
-        } catch (_err) {
+        } catch {
             toast(t('settings:backup_error'));
         } finally {
             setIsBackingUp(false);
@@ -174,13 +198,13 @@ export default function Settings() {
             });
 
             if (!response.ok) {
-                const payload = await response.json().catch(() => null);
+                const payload = await response.json().catch((): null => null);
                 throw new Error(payload?.message || 'Restore failed');
             }
 
             setRestoreFile(null);
             toast(t('settings:restore_success'));
-        } catch (_err) {
+        } catch {
             toast(t('settings:restore_error'));
         } finally {
             setIsRestoring(false);
@@ -214,15 +238,15 @@ export default function Settings() {
                             </div>
                             <p className="text-xs text-outline ml-11">{t('settings:language_desc')}</p>
                         </div>
-                        
+
                         <div className="p-6">
                             <div className="flex gap-4">
                                 <button
                                     onClick={() => handleLanguageChange('vi')}
                                     className={cn(
                                         "flex-1 md:flex-none px-6 py-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2",
-                                        i18n.language === 'vi' 
-                                            ? "border-secondary bg-secondary/5 text-secondary" 
+                                        i18n.language === 'vi'
+                                            ? "border-secondary bg-secondary/5 text-secondary"
                                             : "border-outline-variant/20 hover:border-outline-variant/50 text-outline"
                                     )}
                                 >
@@ -233,8 +257,8 @@ export default function Settings() {
                                     onClick={() => handleLanguageChange('en')}
                                     className={cn(
                                         "flex-1 md:flex-none px-6 py-4 rounded-xl border-2 transition-all flex flex-col items-center gap-2",
-                                        i18n.language === 'en' 
-                                            ? "border-secondary bg-secondary/5 text-secondary" 
+                                        i18n.language === 'en'
+                                            ? "border-secondary bg-secondary/5 text-secondary"
                                             : "border-outline-variant/20 hover:border-outline-variant/50 text-outline"
                                     )}
                                 >
@@ -247,6 +271,40 @@ export default function Settings() {
 
                     {/* TWO-FACTOR AUTHENTICATION & ACTIVE SESSIONS */}
                     <SecuritySettings />
+
+                    <form onSubmit={handleSaveCompanyInfo} className="bg-white rounded-xl shadow-sm border border-outline-variant/30 overflow-hidden">
+                        <div className="border-b border-outline-variant/20 p-6 bg-surface/30">
+                            <h2 className="text-base font-extrabold text-primary-container">
+                                {i18n.language === 'vi' ? 'Thông tin đại diện trên hợp đồng' : 'Contract company representative'}
+                            </h2>
+                            <p className="text-xs text-outline mt-1">
+                                {i18n.language === 'vi' ? 'Tên và chức vụ này sẽ xuất hiện ở phần đại diện công ty trong bản xem trước và văn bản tải xuống.' : 'These details appear as the company representative in contract previews and downloads.'}
+                            </p>
+                        </div>
+                        <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {([
+                                ['representative', i18n.language === 'vi' ? 'Họ tên đại diện' : 'Representative name'],
+                                ['representative_en', i18n.language === 'vi' ? 'Họ tên đại diện (English)' : 'Representative name (English)'],
+                                ['position', i18n.language === 'vi' ? 'Chức vụ' : 'Position'],
+                                ['position_en', i18n.language === 'vi' ? 'Chức vụ (English)' : 'Position (English)'],
+                            ] as const).map(([key, label]) => (
+                                <label key={key} className="text-xs font-bold text-outline space-y-1">
+                                    <span>{label}</span>
+                                    <input
+                                        value={companyInfo[key]}
+                                        onChange={e => setCompanyInfo(prev => ({ ...prev, [key]: e.target.value }))}
+                                        className="w-full h-10 px-3 rounded-lg border border-outline-variant/40 text-sm text-primary-container outline-none focus:border-secondary"
+                                    />
+                                </label>
+                            ))}
+                            <div className="md:col-span-2 flex justify-end">
+                                <button type="submit" disabled={updateCompanyInfo.isPending} className="h-10 px-5 flex items-center gap-2 bg-secondary text-white rounded-lg text-[13px] font-bold hover:bg-secondary-container disabled:opacity-50">
+                                    {updateCompanyInfo.isPending ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                                    {i18n.language === 'vi' ? 'Lưu thông tin đại diện' : 'Save representative'}
+                                </button>
+                            </div>
+                        </div>
+                    </form>
 
                     <div className="bg-white rounded-xl shadow-sm border border-outline-variant/30 overflow-hidden">
                         <div className="border-b border-outline-variant/20 p-6 bg-surface/30">
@@ -267,7 +325,7 @@ export default function Settings() {
                                 type="button"
                                 onClick={handleDownloadBackup}
                                 disabled={isBackingUp}
-                                className="h-10 px-5 flex items-center justify-center gap-2 bg-primary-container text-white rounded-lg text-xs font-black hover:opacity-90 disabled:opacity-50 transition-all"
+                                className="h-10 px-5 flex items-center justify-center gap-2 bg-secondary text-white rounded-lg text-[13px] font-bold hover:bg-secondary-container disabled:opacity-50 transition-all"
                             >
                                 {isBackingUp ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
                                 {t('settings:backup_download')}
@@ -310,24 +368,24 @@ export default function Settings() {
                                 </div>
                                 <p className="text-xs text-outline ml-11">{t('settings:night_shift_desc')}</p>
                             </div>
-                            
+
                             <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-8">
                                 <div className="space-y-4">
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
                                             <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:night_start')}</label>
-                                            <input 
+                                            <input
                                                 type="number" min="0" max="23"
                                                 name="nightStartHour" value={formData.nightStartHour} onChange={handleChange}
-                                                className="w-full p-2.5 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary" 
+                                                className="w-full p-2.5 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary"
                                             />
                                         </div>
                                         <div>
                                             <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:night_end')}</label>
-                                            <input 
+                                            <input
                                                 type="number" min="0" max="23"
                                                 name="nightEndHour" value={formData.nightEndHour} onChange={handleChange}
-                                                className="w-full p-2.5 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary" 
+                                                className="w-full p-2.5 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary"
                                             />
                                         </div>
                                     </div>
@@ -397,8 +455,8 @@ export default function Settings() {
                                             <div key={shift._id} className="p-4 rounded-xl border border-outline-variant/20 bg-surface/10">
                                                 <div className="flex justify-between items-center mb-4 gap-3">
                                                     <h3 className="text-sm font-black text-primary-container flex items-center gap-2">
-                                                        <Clock size={16} className="text-secondary" /> 
-                                                        {shift.shift_name} 
+                                                        <Clock size={16} className="text-secondary" />
+                                                        {shift.shift_name}
                                                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-surface border border-outline-variant/20 text-outline uppercase">
                                                             {shift.standard_hours}{t('settings:standard_hours').charAt(0)} {t('settings:standard_hours').split(' ')[1]}
                                                         </span>
@@ -413,42 +471,42 @@ export default function Settings() {
                                                         <Trash2 size={16} />
                                                     </button>
                                                 </div>
-                                                
+
                                                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                                                     <div>
                                                         <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:start_time')}</label>
-                                                        <input 
-                                                            type="time" 
-                                                            value={shift.start_time} 
+                                                        <input
+                                                            type="time"
+                                                            value={shift.start_time}
                                                             onChange={(e) => handleShiftChange(idx, 'start_time', e.target.value)}
-                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white" 
+                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white"
                                                         />
                                                     </div>
                                                     <div>
                                                         <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:end_time')}</label>
-                                                        <input 
-                                                            type="time" 
-                                                            value={shift.end_time} 
+                                                        <input
+                                                            type="time"
+                                                            value={shift.end_time}
                                                             onChange={(e) => handleShiftChange(idx, 'end_time', e.target.value)}
-                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white" 
+                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white"
                                                         />
                                                     </div>
                                                     <div>
                                                         <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:break_duration')}</label>
-                                                        <input 
-                                                            type="number" min="0" 
-                                                            value={shift.break_mins ?? 30} 
+                                                        <input
+                                                            type="number" min="0"
+                                                            value={shift.break_mins ?? 30}
                                                             onChange={(e) => handleShiftChange(idx, 'break_mins', Number(e.target.value))}
-                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white" 
+                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white"
                                                         />
                                                     </div>
                                                     <div>
                                                         <label className="text-[11px] font-bold text-outline uppercase tracking-wider block mb-1">{t('settings:min_work_for_break')}</label>
-                                                        <input 
-                                                            type="number" min="0" 
-                                                            value={shift.min_work_mins_for_break ?? 240} 
+                                                        <input
+                                                            type="number" min="0"
+                                                            value={shift.min_work_mins_for_break ?? 240}
                                                             onChange={(e) => handleShiftChange(idx, 'min_work_mins_for_break', Number(e.target.value))}
-                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white" 
+                                                            className="w-full p-2 border border-outline-variant/30 rounded-lg text-sm focus:border-secondary focus:ring-1 focus:ring-secondary bg-white"
                                                         />
                                                     </div>
                                                 </div>

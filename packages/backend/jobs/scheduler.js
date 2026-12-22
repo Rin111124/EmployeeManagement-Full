@@ -4,7 +4,7 @@
  * Scheduler — tập trung quản lý tất cả các cron job của backend.
  *
  * Hiện tại bao gồm:
- *   - MissingCheckout Auto-Detection: chạy lúc 22:30 VN (= 15:30 UTC) mỗi ngày.
+ *   - Missing checkout detection by shift deadline.
  *
  * Yêu cầu: package "node-cron" phải được cài đặt.
  *   npm install node-cron
@@ -20,10 +20,10 @@ const activeTasks = new Map();
 
 /**
  * Đăng ký job phát hiện missing checkout.
- * Schedule: '30 15 * * *' — 15:30 UTC mỗi ngày = 22:30 VN (UTC+7).
+ * Check the deadline of each open shift every 15 minutes.
  */
 function registerMissingCheckoutJob() {
-    const SCHEDULE = '30 15 * * *';
+    const SCHEDULE = '*/15 * * * *';
     const JOB_NAME = 'missing-checkout-detector';
 
     const task = cron.schedule(SCHEDULE, async () => {

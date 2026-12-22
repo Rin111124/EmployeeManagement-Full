@@ -1,5 +1,39 @@
 const { Attendance, Employee, Setting, ShiftAssignment } = require('../models');
 const AppError = require('../utils/AppError');
+const guard = require('./periodGuard');
+const scope = require('./employeeScope');
+
+const hour = 3600000;
+const maxHours = Math.min(23, Math.max(1, Number(process.env.ATTENDANCE_MAX_HOURS) || 16));
+const grace = Math.max(0, Number(process.env.SHIFT_GRACE_MINUTES ?? 240) || 0) * 60000;
+
+function checkoutDeadline(record, shift) {
+    const limit = +new Date(record.check_in) + maxHours * hour;
+    const end = getShiftEndTimestamp(record.work_date, shift);
+    return new Date(end ? Math.min(limit, +end + grace) : limit);
+}
+
+function intervalIssue(record, shift) {
+    const start = +new Date(record.check_in);
+    const end = +new Date(record.check_out);
+    if (!record.check_in || !record.check_out || !(end > start)) return 'INVALID_ATTENDANCE_INTERVAL';
+    if (end - start > maxHours * hour) return 'SHIFT_DURATION_EXCEEDED';
+    const scheduled = getShiftStartTimestamp(record.work_date, shift);
+    if ((scheduled && start < +scheduled - grace) || end > +checkoutDeadline(record, shift)) return 'OUTSIDE_ASSIGNED_SHIFT';
+    return null;
+}
+
+async function changeRecord(id, operation, newDate) {
+    const original = await Attendance.findById(id).select('employee_id');
+    if (!original) throw new AppError('Attendance not found', 404);
+    return guard.withLocks([original.employee_id], async () => {
+        const current = await Attendance.findById(id);
+        if (!current) throw new AppError('Attendance not found', 404);
+        await guard.assertOpen(current.employee_id, current.work_date);
+        if (newDate) await guard.assertOpen(current.employee_id, workDateFromTimestamp(newDate));
+        return operation(current);
+    });
+}
 const PayrollEngine = require('./payrollEngine');
 const { startOfDay, endOfDay, monthRange } = require('../utils/date');
 const logger = require('../utils/logger');
@@ -264,8 +298,13 @@ function sameEmbedding(left = [], right = [], threshold = FACE_SIMILARITY_THRESH
     return cosineSimilarity(left, right) >= threshold;
 }
 
-async function checkIn(payload) {
+async function checkIn(payload, user) {
     const employee = await resolveEmployeeByFace(payload);
+    if (user) await scope.check(user, employee._id);
+    return guard.withLocks([employee._id], () => enter(employee, payload));
+}
+
+async function enter(employee, payload) {
     const today = workDateFromTimestamp();
 
     const existing = await Attendance.findOne({
@@ -273,7 +312,8 @@ async function checkIn(payload) {
         work_date: today,
     });
 
-    if (existing?.check_in && !existing.check_out) {
+    await guard.assertOpen(employee._id, today);
+    if (await Attendance.exists({ employee_id: employee._id, status: 'CheckedIn', check_out: null })) {
         throw new AppError('Employee already checked in today', 409);
     }
 
@@ -297,15 +337,16 @@ async function checkIn(payload) {
     return attendance.populate('employee_id');
 }
 
-async function checkOut(payload) {
+async function checkOut(payload, user) {
     const employee = await resolveEmployeeByFace(payload);
-    const today = workDateFromTimestamp();
+    if (user) await scope.check(user, employee._id);
+    return guard.withLocks([employee._id], () => exit(employee, payload));
+}
 
+async function exit(employee, payload) {
     const attendance = await Attendance.findOne({
-        employee_id: employee._id,
-        work_date: today,
-    });
-
+        employee_id: employee._id, status: 'CheckedIn', check_out: null,
+    }).sort({ check_in: -1 });
     if (!attendance?.check_in) {
         throw new AppError('Employee has not checked in today', 409);
     }
@@ -314,6 +355,8 @@ async function checkOut(payload) {
         throw new AppError('Employee already checked out today', 409);
     }
 
+    const today = attendance.work_date;
+    await guard.assertOpen(employee._id, today);
     attendance.check_out = new Date();
     attendance.status = 'CheckedOut';
     attendance.check_out_face_image = payload.face_image_path;
@@ -322,6 +365,7 @@ async function checkOut(payload) {
     const assignment = await resolveShiftAssignment(employee._id, today);
     const shiftConfig = applyShiftMetrics(attendance, assignment);
 
+    if (intervalIssue(attendance, shiftConfig)) throw new AppError('Check-out outside the shift. Request a correction.', 409);
     const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
     attendance.worked_hours = metrics.worked_hours;
     attendance.calculated_ot_hours = metrics.calculated_ot_hours;
@@ -429,7 +473,13 @@ async function getAttendance(id) {
     return attendance;
 }
 
-async function createAttendance(payload) {
+async function assertNoOtherOpenRecord(employee_id, exclude) {
+    const filter = { employee_id, status: 'CheckedIn', check_out: null };
+    if (exclude) filter._id = { $ne: exclude };
+    if (await Attendance.exists(filter)) throw new AppError('Resolve the previous open attendance first', 409);
+}
+
+async function createAttendance(payload, { session = null, approvedDisputeId = null } = {}) {
     const { employee_id, work_date, check_in, check_out, method } = payload;
     const today = workDateFromTimestamp(new Date(work_date));
     logger.info('[ATTENDANCE] Manual create', { employee_id, date: today.toISOString() });
@@ -443,6 +493,7 @@ async function createAttendance(payload) {
         throw new AppError('Attendance record already exists for this date', 409);
     }
 
+    if (!check_out) await assertNoOtherOpenRecord(employee_id);
     const checkInDate = new Date(check_in);
     const checkOutDate = check_out ? normalizeCheckOutForOvernightShift(checkInDate, check_out) : null;
 
@@ -452,21 +503,23 @@ async function createAttendance(payload) {
         check_in: checkInDate,
         check_out: checkOutDate,
         method: method || 'manual',
+        ...(approvedDisputeId && { review_status: 'approved', review_reason: 'Dispute ' + approvedDisputeId + ' approved' }),
         status: check_out ? 'CheckedOut' : 'CheckedIn'
     });
 
     const assignment = await resolveShiftAssignment(employee_id, today);
     const shiftConfig = applyShiftMetrics(attendance, assignment);
 
-    // Calculate hours if check_out is provided
     if (check_out) {
+        const issue = intervalIssue(attendance, shiftConfig);
+        if (issue && issue !== 'OUTSIDE_ASSIGNED_SHIFT') throw new AppError('Invalid check-in or check-out times', 400);
         const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
         attendance.worked_hours = metrics.worked_hours;
         attendance.calculated_ot_hours = metrics.calculated_ot_hours;
     }
-    await attendance.save();
+    await attendance.save({ session });
 
-    return attendance.populate('employee_id');
+    return session ? attendance : attendance.populate('employee_id');
 }
 
 function attendanceAuditSnapshot(attendance) {
@@ -484,17 +537,20 @@ function attendanceAuditSnapshot(attendance) {
     return snapshot;
 }
 
-async function updateAttendance(id, payload, { includeAuditSnapshot = false } = {}) {
+async function updateAttendance(id, payload, { includeAuditSnapshot = false, session = null } = {}) {
     if (['worked_hours', 'calculated_ot_hours', 'late_minutes', 'shift_id'].some((field) =>
         Object.prototype.hasOwnProperty.call(payload, field))) {
         throw new AppError('Worked hours, overtime, lateness, and shift are derived or assigned values and cannot be edited directly', 400);
     }
 
-    let attendance = await Attendance.findById(id);
+    let attendance = await Attendance.findById(id).session(session);
     if (!attendance) {
         throw new AppError('Attendance not found', 404);
     }
 
+    if (payload.employee_id && String(payload.employee_id) !== String(attendance.employee_id)) {
+        throw new AppError('Cannot transfer attendance to another employee', 409);
+    }
     const before = includeAuditSnapshot ? attendanceAuditSnapshot(attendance) : null;
     const { reason: _reason, ...changes } = payload;
 
@@ -522,6 +578,8 @@ async function updateAttendance(id, payload, { includeAuditSnapshot = false } = 
         const assignment = await resolveShiftAssignment(attendance.employee_id, attendance.work_date);
         const shiftConfig = applyShiftMetrics(attendance, assignment);
         if (attendance.check_in && attendance.check_out) {
+            const issue = intervalIssue(attendance, shiftConfig);
+            if (issue && issue !== 'OUTSIDE_ASSIGNED_SHIFT') throw new AppError('Invalid check-in or check-out times', 400);
             const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
             attendance.worked_hours = metrics.worked_hours;
             attendance.calculated_ot_hours = metrics.calculated_ot_hours;
@@ -529,11 +587,15 @@ async function updateAttendance(id, payload, { includeAuditSnapshot = false } = 
         } else {
             attendance.worked_hours = 0;
             attendance.calculated_ot_hours = 0;
-            if (attendance.check_in) attendance.status = 'CheckedIn';
+            if (attendance.check_in) {
+                await assertNoOtherOpenRecord(attendance.employee_id, attendance._id);
+                attendance.status = 'CheckedIn';
+            }
         }
     }
 
-    await attendance.save();
+    await attendance.save({ session });
+    if (session) return attendance;
     const populatedAttendance = await attendance.populate('employee_id');
     if (includeAuditSnapshot) {
         return { attendance: populatedAttendance, before, after: attendanceAuditSnapshot(populatedAttendance) };
@@ -549,17 +611,17 @@ async function deleteAttendance(id) {
     return attendance;
 }
 
-async function dailyReport(date) {
+async function dailyReport(date, employee) {
     const start = startOfDay(date);
     const end = endOfDay(date);
-    const records = await Attendance.find({ work_date: { $gte: start, $lte: end } }).populate('employee_id');
+    const records = await Attendance.find({ ...(employee && { employee_id: employee }), work_date: { $gte: start, $lte: end } }).populate('employee_id');
 
     return summarize(records, { date: start });
 }
 
-async function monthlyReport(year, month) {
+async function monthlyReport(year, month, employee) {
     const { start, end } = monthRange(year, month);
-    const records = await Attendance.find({ work_date: { $gte: start, $lte: end } }).populate('employee_id');
+    const records = await Attendance.find({ ...(employee && { employee_id: employee }), work_date: { $gte: start, $lte: end } }).populate('employee_id');
 
     return summarize(records, { year: Number(year), month: Number(month) });
 }
@@ -638,6 +700,9 @@ async function syncFromDevice(payload) {
         is_offline,
         offline_captured_at,
     } = payload;
+    if (!check_in || !Number.isFinite(+new Date(check_in)) || (check_out && !Number.isFinite(+new Date(check_out)))) {
+        throw new AppError('Invalid device attendance timestamps', 400);
+    }
     const today = workDateFromTimestamp(new Date(check_in));
     logger.info('[SYNC] Receiving check-in from device', { employee_id, date: today.toISOString(), device_id });
     const mongoose = require('mongoose');
@@ -649,47 +714,94 @@ async function syncFromDevice(payload) {
     const shiftConfig = assignment?.shift_id || null;
     const shiftId = shiftConfig?._id || assignment?.shift_id || null;
     const lateMinutes = calculateLateMinutes(check_in, today, shiftConfig);
-    const normalizedCheckOut = check_out ? normalizeCheckOutForOvernightShift(check_in, check_out) : null;
+    const normalizedCheckOut = check_out ? new Date(check_out) : null;
 
     const isPendingReview = (review_status === 'pending' || review_status === 'pending_review' || is_offline);
-    const mappedReviewStatus = isPendingReview ? 'pending_review' : (review_status === 'approved' ? 'approved' : 'verified');
-    const mappedReviewReason = isPendingReview ? (review_reason || 'OFFLINE_SYNC_UNVERIFIED_LIVENESS') : null;
-
-    let attendance = await Attendance.findOneAndUpdate(
-        { employee_id, work_date: today },
-        {
-            $setOnInsert: {
-                employee_id,
-                work_date: today,
-                check_in: new Date(check_in),
-                method: method || 'face',
-                device_id: validDeviceId,
-                confidence: confidence || null,
-                offline_captured_at: offline_captured_at ? new Date(offline_captured_at) : null,
-            },
-            $set: {
-                shift_id: shiftId,
-                late_minutes: lateMinutes,
-                review_status: mappedReviewStatus,
-                review_reason: mappedReviewReason,
-                is_offline: Boolean(is_offline),
-                ...(normalizedCheckOut
-                    ? { check_out: new Date(normalizedCheckOut), status: 'CheckedOut' }
-                    : {}),
-            },
-        },
-        { upsert: true, returnDocument: 'after' },
-    );
-
-    // CRITICAL FIX: Tính toán số giờ làm việc khi thiết bị đồng bộ check-out
-    if (normalizedCheckOut) {
-        const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shiftConfig, attendance.work_date);
-        attendance.worked_hours = metrics.worked_hours;
-        attendance.calculated_ot_hours = metrics.calculated_ot_hours;
-        await attendance.save();
+    const identity = { employee_id, work_date: today };
+    // The outbox can retry or deliver checkout before check-in. Merge against
+    // the latest revision, including any operator decision made in between.
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const previous = await Attendance.findOne(identity).lean();
+        const hasDecision = ['approved', 'rejected'].includes(previous?.review_status);
+        const newExit = normalizedCheckOut && !previous?.check_out;
+        const entryTime = previous?.check_in || new Date(check_in);
+        const differentIn = previous && +previous.check_in !== +new Date(check_in);
+        const differentOut = previous?.check_out && normalizedCheckOut && +previous.check_out !== +normalizedCheckOut;
+        const issue = differentIn ? 'CONFLICTING_CHECK_IN' : differentOut ? 'CONFLICTING_CHECK_OUT'
+            : newExit ? intervalIssue({ check_in: entryTime, check_out: normalizedCheckOut, work_date: today }, shiftConfig) : null;
+        if (hasDecision) {
+            // Preserve the decision. Leave conflicting events on the sender for reconciliation.
+            if (issue || newExit) throw new AppError('Device times conflict with reviewed attendance', 409,
+                { code: 'REVIEWED_ATTENDANCE_CONFLICT' });
+            return Attendance.findById(previous._id);
+        }
+        const staleMissingExit = previous?.check_out && !normalizedCheckOut && /^SHIFT_MISSING_CHECKOUT/.test(review_reason);
+        const exceptional = issue || (!newExit && isPendingReview && /^(SCAN_|SHIFT_)/.test(review_reason || ''));
+        if (previous && !newExit && !issue && (staleMissingExit || !isPendingReview)) return Attendance.findById(previous._id);
+        await guard.assertOpen(employee_id, today);
+        // A kiosk may upload an earlier entry after another device already
+        // opened today's shift. Keep the newest active, retain older evidence
+        // without manufacturing a checkout or touching a finalized period.
+        let lateEntry = false;
+        if (!previous && !normalizedCheckOut && !exceptional) {
+            const open = await Attendance.find({ employee_id, status: 'CheckedIn', check_out: null }).lean();
+            lateEntry = open.some(row => row.check_in >= entryTime);
+            if (!lateEntry) {
+                for (const row of open) await guard.assertOpen(employee_id, row.work_date);
+                if (open.length) await Attendance.updateMany({
+                    _id: { $in: open.map(row => row._id) }, status: 'CheckedIn', check_out: null,
+                }, { $set: { status: 'MissingCheckout', review_status: 'pending_review',
+                    review_reason: 'SHIFT_MISSING_CHECKOUT', worked_hours: 0, calculated_ot_hours: 0 } });
+            }
+        }
+        const pending = Boolean(exceptional || isPendingReview || previous?.review_status === 'pending_review');
+        const changes = {
+            shift_id: shiftId,
+            late_minutes: previous?.late_minutes ?? lateMinutes,
+            review_status: pending ? 'pending_review' : previous?.review_status || 'verified',
+            review_reason: pending
+                ? issue || previous?.review_reason || review_reason || 'OFFLINE_SYNC_UNVERIFIED_LIVENESS'
+                : previous?.review_reason || null,
+            is_offline: Boolean(previous?.is_offline || is_offline),
+            offline_captured_at: previous?.offline_captured_at || offline_captured_at || null,
+        };
+        if (lateEntry) {
+            Object.assign(changes, { status: 'MissingCheckout', review_status: 'pending_review',
+                review_reason: 'SCAN_OUT_OF_ORDER', worked_hours: 0, calculated_ot_hours: 0 });
+        } else if (exceptional) {
+            Object.assign(changes, {
+                status: previous?.check_out ? previous.status : 'MissingCheckout',
+                worked_hours: 0, calculated_ot_hours: 0,
+                review_reason: issue ? issue + ' ' + (differentIn ? new Date(check_in) : normalizedCheckOut).toISOString() : review_reason,
+            });
+        } else if (newExit) {
+            const metrics = await calculateWorkedHours(entryTime, normalizedCheckOut, shiftConfig, today);
+            Object.assign(changes, {
+                check_out: normalizedCheckOut,
+                status: 'CheckedOut',
+                worked_hours: metrics.worked_hours,
+                calculated_ot_hours: metrics.calculated_ot_hours,
+            });
+        }
+        if (previous) {
+            const updated = await Attendance.findOneAndUpdate(
+                { _id: previous._id, updatedAt: previous.updatedAt, review_status: previous.review_status,
+                    check_out: previous.check_out || null },
+                { $set: changes }, { returnDocument: 'after' },
+            );
+            if (updated) return updated;
+        } else {
+            try {
+                return await Attendance.create({
+                    ...identity, ...changes, check_in: entryTime, method: method || 'face',
+                    device_id: validDeviceId, confidence: confidence ?? null,
+                });
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+            }
+        }
     }
-
-    return attendance;
+    throw new AppError('Attendance changed during sync. Retry delivery.', 409);
 }
 
 async function getSuspiciousAttendances(query = {}) {
@@ -736,11 +848,23 @@ async function reviewAttendance(id, { decision, reason }, reviewerId) {
         throw new AppError('Attendance record not found', 404);
     }
 
+    if (['rejected', 'approved'].includes(attendance.review_status)) {
+        throw new AppError('This review is complete. Request a correction instead.', 409);
+    }
+    if (decision === 'approved') {
+        const assignment = await resolveShiftAssignment(attendance.employee_id, attendance.work_date);
+        const shift = applyShiftMetrics(attendance, assignment);
+        const issue = intervalIssue(attendance, shift);
+        if (issue && issue !== 'OUTSIDE_ASSIGNED_SHIFT') throw new AppError('Correct attendance times before approval', 409);
+        const metrics = await calculateWorkedHours(attendance.check_in, attendance.check_out, shift, attendance.work_date);
+        Object.assign(attendance, metrics, { status: 'CheckedOut' });
+    }
     attendance.review_status = decision;
     attendance.review_reason = reason || `Reviewed by admin (${decision})`;
     if (decision === 'rejected') {
         attendance.status = 'MissingCheckout';
         attendance.worked_hours = 0;
+        attendance.calculated_ot_hours = 0;
     }
     await attendance.save();
 
@@ -756,13 +880,17 @@ module.exports = {
     checkOut,
     getHistory,
     getAttendance,
-    createAttendance,
-    updateAttendance,
-    deleteAttendance,
+    createAttendance: (payload, options) => guard.writePeriod(payload.employee_id, workDateFromTimestamp(payload.work_date), undefined, () => createAttendance(payload, options)),
+    updateAttendance: (id, payload, options) => changeRecord(id, () => updateAttendance(id, payload, options), payload.work_date),
+    deleteAttendance: id => changeRecord(id, () => deleteAttendance(id)),
     dailyReport,
     monthlyReport,
-    syncFromDevice,
+    syncFromDevice: payload => guard.withLocks([payload.employee_id], () => syncFromDevice(payload)),
+    checkoutDeadline, intervalIssue, getShiftEndTimestamp, getShiftStartTimestamp, workDateFromTimestamp,
     getSuspiciousAttendances,
-    reviewAttendance,
+    reviewAttendance: (id, data, actor, user) => changeRecord(id, async row => {
+        await scope.reviewer(user, actor, row.employee_id);
+        return reviewAttendance(id, data, actor);
+    }),
     getUnassignedShiftsReport,
 };

@@ -20,28 +20,28 @@ function getExpoHost() {
   return hostUri ? hostUri.split(':')[0] : null;
 }
 
-function readPublicEnv(key) {
-  const value = typeof process !== 'undefined' ? process.env?.[key] : '';
-  return typeof value === 'string' ? value.trim() : '';
-}
-
 export function isProduction() {
   return typeof __DEV__ !== 'undefined' ? !__DEV__ : process.env.NODE_ENV === 'production';
 }
 
 export function getDefaultAdminUrl() {
-  const configuredUrl = readPublicEnv('EXPO_PUBLIC_ADMIN_URL');
+  const configuredUrl = (process.env.EXPO_PUBLIC_ADMIN_URL?.trim() || '');
   if (configuredUrl) {
     return normalizeAdminUrl(configuredUrl);
   }
 
   // Trên môi trường production, chỉ sử dụng HTTPS và biến môi trường cấu hình, không fallback HTTP cục bộ
   if (isProduction()) {
-    const prodHost = readPublicEnv('EXPO_PUBLIC_API_HOST');
+    const prodHost = (process.env.EXPO_PUBLIC_API_HOST?.trim() || '');
     if (prodHost) {
       return normalizeAdminUrl(`https://${prodHost}/api/v1`);
     }
     return '';
+  }
+
+  const envHost = (process.env.EXPO_PUBLIC_API_HOST?.trim() || '');
+  if (envHost && envHost !== 'localhost' && envHost !== '127.0.0.1') {
+    return `http://${envHost}:5000/api/v1`;
   }
 
   const expoHost = getExpoHost();
@@ -49,20 +49,11 @@ export function getDefaultAdminUrl() {
     return `http://${expoHost}:5000/api/v1`;
   }
 
-  const envHost = readPublicEnv('EXPO_PUBLIC_API_HOST');
-  if (envHost && envHost !== 'localhost' && envHost !== '127.0.0.1') {
-    return `http://${envHost}:5000/api/v1`;
-  }
-
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:5000/api/v1';
-  }
-
-  return 'http://localhost:5000/api/v1';
+  return Platform.OS === 'web' ? 'http://localhost:5000/api/v1' : '';
 }
 
 function hasConfiguredAdminUrl() {
-  const url = readPublicEnv('EXPO_PUBLIC_ADMIN_URL');
+  const url = (process.env.EXPO_PUBLIC_ADMIN_URL?.trim() || '');
   return Boolean(url && !url.includes('localhost') && !url.includes('127.0.0.1'));
 }
 
@@ -83,7 +74,7 @@ export function getCandidateAdminUrls() {
     list.push({ label: `Cấu hình chính (${defaultUrl})`, url: defaultUrl });
   }
 
-  // Bỏ toàn bộ danh sách URL HTTP nội bộ / dev / emulator khi ở chế độ phát hành (Production)
+  // Bỏ toàn bộ danh sách URL HTTP nội bộ / dev khi ở chế độ phát hành (Production)
   if (isProduction()) {
     return list.filter(item => item.url.startsWith('https://'));
   }
@@ -93,11 +84,7 @@ export function getCandidateAdminUrls() {
     list.push({ label: `Direct :5000 (${expoHost})`, url: `http://${expoHost}:5000/api/v1` });
     list.push({ label: `Nginx Port 80 (${expoHost})`, url: `http://${expoHost}/api/v1` });
   }
-  if (Platform.OS === 'android') {
-    list.push({ label: 'Emulator :5000 (10.0.2.2)', url: 'http://10.0.2.2:5000/api/v1' });
-    list.push({ label: 'Emulator Nginx (10.0.2.2)', url: 'http://10.0.2.2/api/v1' });
-  }
-  list.push({ label: 'Localhost:5000', url: 'http://localhost:5000/api/v1' });
+  if (Platform.OS === 'web') list.push({ label: 'Localhost:5000', url: 'http://localhost:5000/api/v1' });
   return list;
 }
 
@@ -258,7 +245,7 @@ export function createAdminClient(getState, setState) {
 
     let response;
     try {
-      response = await fetchWithTimeout(`${state.adminUrl}${path}`, init, 8000);
+      response = await fetchWithTimeout(`${state.adminUrl}${path}`, init, path === '/chatbot/ask' ? 45000 : 8000);
     } catch (networkError) {
       // Auto-fallback: If port 5000 fails, try port 80 (Nginx), or vice versa
       const currentUrl = state.adminUrl;
@@ -271,7 +258,7 @@ export function createAdminClient(getState, setState) {
 
       if (alternateUrl && alternateUrl !== currentUrl) {
         try {
-          response = await fetchWithTimeout(`${alternateUrl}${path}`, init, 8000);
+          response = await fetchWithTimeout(`${alternateUrl}${path}`, init, path === '/chatbot/ask' ? 45000 : 8000);
           await saveAdminUrl(alternateUrl);
           setState((prev) => ({ ...prev, adminUrl: alternateUrl }));
         } catch {
@@ -395,7 +382,7 @@ export function createAdminClient(getState, setState) {
     updateGroupInfo: (conversationId, payload) => request(`/conversations/${conversationId}`, { method: 'PATCH', body: payload }),
     toggleReaction: (conversationId, messageId, emoji) => request(`/conversations/${conversationId}/messages/${messageId}/reactions`, { method: 'POST', body: { emoji } }),
     getColleagues: () => request('/conversations/colleagues'),
-    askChatbot: (question, history = []) => request('/chatbot/ask', { method: 'POST', body: { question, history } }),
+    askChatbot: (question, history = [], session_id) => request('/chatbot/ask', { method: 'POST', body: { question, history, session_id } }),
     confirmChatbotAction: (token) => request('/chatbot/action/confirm', { method: 'POST', body: { confirmation_token: token } }),
   };
 }

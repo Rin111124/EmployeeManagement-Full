@@ -82,7 +82,11 @@ exports.extractFaceFeatures = asyncHandler(async (req, res, next) => {
     if (isProduction && !hasPadEvidence(result)) {
       return next(new AppError('AI service did not return verified PAD evidence', 503));
     }
-    if (env.aiAttestationSecret && hasPadEvidence(result) && !result.ai_attestation) {
+    if (actionRequired && actionRequired !== 'none' &&
+        (result.action_challenge?.required !== actionRequired || result.action_challenge?.verified !== true)) {
+      return next(new AppError('Chưa xác minh được đúng động tác yêu cầu. Vui lòng quét lại.', 422));
+    }
+    if (env.aiAttestationSecret && hasPadEvidence(result)) {
       result.ai_attestation = createAiAttestation(result, env.aiAttestationSecret, Date.now(), crypto.randomUUID(), targetDeviceId, challengeToken, actionRequired);
     }
     return res.status(200).json(result);

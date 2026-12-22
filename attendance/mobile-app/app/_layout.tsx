@@ -30,7 +30,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#0C1D36',
   },
   errorTitle: {
     color: '#F8FAFC',
@@ -50,7 +50,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 22,
     borderRadius: 12,
-    backgroundColor: '#0284C7',
+    backgroundColor: '#215FE0',
   },
   retryLabel: {
     color: '#FFFFFF',

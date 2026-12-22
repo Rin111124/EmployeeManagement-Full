@@ -1,11 +1,25 @@
 'use strict';
 
-/**
- * Tax & Statutory Insurance Calculation Service (Vietnam Labor & Tax Law Compliant)
- * - Luat Bao hiem Xa hoi, Luat Bao hiem Y te, Luat Viec lam
- * - Thong tu 111/2013/TT-BTC (Bieu thue luy tien tung phan 7 bac)
- * - Nghi quyet 954/2020/UBTVQH14 (Giam tru gia canh 11M ban than, 4.4M nguoi phu thuoc)
- */
+// Historical defaults for callers without a period. Payroll always supplies a period.
+// For 2026, use the resident salary schedule in Law 109/2025/QH15 and
+// Resolution 110/2025/UBTVQH15. Region I is the default workplace region.
+function rulesForPeriod({ year, month, region = 1 }) {
+    if (!(year >= 2026)) return STATUTORY_CONFIG;
+    const minimum = [5_310_000, 4_730_000, 4_140_000, 3_700_000][Number(region) - 1];
+    if (!minimum) throw new Error('Insurance region must be 1, 2, 3 or 4');
+    return {
+        SOCIAL_HEALTH_CEILING: year > 2026 || month >= 7 ? 50_600_000 : 46_800_000,
+        UNEMPLOYMENT_CEILING: 20 * minimum,
+        RELIEF: { PERSONAL: 15_500_000, DEPENDENT: 6_200_000 },
+        PIT_BRACKETS: [
+            { max: 10_000_000, rate: 0.05 },
+            { max: 30_000_000, rate: 0.10 },
+            { max: 60_000_000, rate: 0.20 },
+            { max: 100_000_000, rate: 0.30 },
+            { max: Infinity, rate: 0.35 },
+        ],
+    };
+}
 
 const STATUTORY_CONFIG = {
     // Tran dong BHXH, BHYT (20 lan muc luong co so, mac dinh 36.000.000 VND)
@@ -56,8 +70,9 @@ function calculateStatutoryInsurance(insurableSalary, overrides = {}) {
         };
     }
 
-    const shCeiling = overrides.social_health_ceiling ?? STATUTORY_CONFIG.SOCIAL_HEALTH_CEILING;
-    const unCeiling = overrides.unemployment_ceiling ?? STATUTORY_CONFIG.UNEMPLOYMENT_CEILING;
+    const rules = rulesForPeriod(overrides);
+    const shCeiling = overrides.social_health_ceiling ?? rules.SOCIAL_HEALTH_CEILING;
+    const unCeiling = overrides.unemployment_ceiling ?? rules.UNEMPLOYMENT_CEILING;
 
     const shSalary = Math.min(base, shCeiling);
     const unSalary = Math.min(base, unCeiling);
@@ -77,7 +92,7 @@ function calculateStatutoryInsurance(insurableSalary, overrides = {}) {
 }
 
 /**
- * Tinh thue Thu nhap Ca nhan (TNCN) theo bieu thue luy tien tung phan 7 bac
+ * Tính thuế thu nhập cá nhân theo biểu lũy tiến của kỳ lương.
  * @param {number} grossSalary Tong thu nhap gop
  * @param {Object} params Tham so giam tru va mien thue
  * @returns {Object} Chi tiet tinh thue TNCN
@@ -87,11 +102,13 @@ function calculatePersonalIncomeTax(grossSalary, params = {}) {
     const nonTaxableAllowance = Number(params.non_taxable_allowance) || 0;
     const insuranceDeduction = Number(params.insurance_deduction) || 0;
     const dependentsCount = Number(params.dependents_count) || 0;
-    const personalRelief = params.personal_relief ?? STATUTORY_CONFIG.RELIEF.PERSONAL;
-    const dependentRelief = dependentsCount * (params.dependent_relief ?? STATUTORY_CONFIG.RELIEF.DEPENDENT);
+    const rules = rulesForPeriod(params);
+    const personalRelief = params.personal_relief ?? rules.RELIEF.PERSONAL;
+    const dependentRelief = dependentsCount * (params.dependent_relief ?? rules.RELIEF.DEPENDENT);
 
     // Thu nhap chiu thue = Gross - Khoan phu cap mien thue
-    const taxableIncome = Math.max(0, gross - nonTaxableAllowance);
+    const exemptWages = params.year >= 2026 ? Number(params.exempt_wages || 0) : 0;
+    const taxableIncome = Math.max(0, gross - nonTaxableAllowance - exemptWages);
 
     // Tong cac khoan giam tru = Bao hiem bat buoc + Giam tru ban than + Giam tru nguoi phu thuoc
     const totalRelief = insuranceDeduction + personalRelief + dependentRelief;
@@ -103,6 +120,7 @@ function calculatePersonalIncomeTax(grossSalary, params = {}) {
         return {
             gross_salary: gross,
             non_taxable_allowance: nonTaxableAllowance,
+            exempt_wages: exemptWages,
             taxable_income: taxableIncome,
             personal_relief: personalRelief,
             dependent_relief: dependentRelief,
@@ -120,8 +138,8 @@ function calculatePersonalIncomeTax(grossSalary, params = {}) {
     let pitAmount = 0;
     const bracketsBreakdown = [];
 
-    for (let i = 0; i < STATUTORY_CONFIG.PIT_BRACKETS.length; i++) {
-        const bracket = STATUTORY_CONFIG.PIT_BRACKETS[i];
+    for (let i = 0; i < rules.PIT_BRACKETS.length; i++) {
+        const bracket = rules.PIT_BRACKETS[i];
         const bracketSpan = bracket.max - prevThreshold;
         const taxableInBracket = Math.min(remaining, bracketSpan);
 
@@ -144,6 +162,7 @@ function calculatePersonalIncomeTax(grossSalary, params = {}) {
     return {
         gross_salary: gross,
         non_taxable_allowance: nonTaxableAllowance,
+        exempt_wages: exemptWages,
         taxable_income: taxableIncome,
         personal_relief: personalRelief,
         dependent_relief: dependentRelief,

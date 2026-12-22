@@ -380,3 +380,111 @@ test('chatbot assistant is accessible to employee and enforces privacy scoping',
     assert.equal(salaryLeakRes.body.data.provider, 'policy:protected');
     assert.ok(salaryLeakRes.body.data.answer.includes('bảo mật dữ liệu tiền lương'));
 });
+
+test('Dispute compares the live attendance after a late delivery and preserves the HR decision', async () => {
+    const auth = token => ({ Authorization: 'Bearer ' + token });
+    const employee_id = employeeDoc._id;
+    const work_date = '2032-01-31';
+    const submit = () => request(app).post('/api/v1/attendance-disputes').set(auth(employeeToken)).send({
+        work_date: work_date + 'T00:00:00+07:00', proposed_check_out: '2032-02-01T06:10:00+07:00',
+        dispute_type: 'missing_check_out', reason: 'Night shift',
+    });
+    const submissions = await Promise.all([submit(), submit()]);
+    assert.deepEqual(submissions.map(r => r.status).sort(), [201, 409]);
+    const row = submissions.find(r => r.status === 201).body.data;
+    assert.equal(row.work_date.slice(0, 10), work_date);
+    const decide = expected_attendance => request(app).post('/api/v1/attendance-disputes/' + row._id + '/approve')
+        .set(auth(adminToken)).send({ expected_attendance, review_note: 'Checked with shift lead' });
+    const list = token => request(app).get('/api/v1/attendance-disputes').query({ search: 'EMP001', status: 'Pending' })
+        .set(auth(token)).expect(200);
+    assert.equal((await list(otherEmployeeToken)).body.data.length, 0);
+    const attendance = require('../services/attendance.service');
+    const check_in = '2032-01-31T22:00:00+07:00';
+    const entry = await attendance.syncFromDevice({ employee_id, check_in });
+    await decide(null).expect(409);
+    const pending = (await list(adminToken)).body.data.find(item => item._id === row._id);
+    assert.equal(pending.attendance_id._id, String(entry._id));
+    const revision = rec => ({ id: rec._id, updated_at: rec.updatedAt });
+    await attendance.updateAttendance(entry._id, { check_in: new Date('2032-01-31T22:05:00+07:00') });
+    const stale = await decide(revision(pending.attendance_id)).expect(409);
+    assert.equal(stale.body.details.code, 'DISPUTE_STALE');
+    const current = await Attendance.findById(entry._id);
+    const approved = (await decide(revision(current)).expect(200)).body.data;
+    assert.equal(approved.original_times.check_in, current.check_in.toISOString());
+    assert.equal(approved.original_times.check_out, null);
+    const canonical = await Attendance.findById(entry._id);
+    assert.ok(canonical.worked_hours > 0);
+    assert.equal(canonical.review_status, 'approved');
+    const replay = await attendance.syncFromDevice({ employee_id, check_in: canonical.check_in, check_out: canonical.check_out, is_offline: true });
+    assert.equal(+replay.updatedAt, +canonical.updatedAt);
+    await assert.rejects(attendance.syncFromDevice({ employee_id, check_in, is_offline: true }),
+        err => err.statusCode === 409 && err.details.code === 'REVIEWED_ATTENDANCE_CONFLICT');
+    assert.equal((await Attendance.findById(entry._id)).worked_hours, canonical.worked_hours);
+    await decide(revision(current)).expect(409);
+});
+
+test('Concurrent overtime submissions, admin entry and bulk entry share one duplicate check', async () => {
+    const { Overtime } = require('../models');
+    const id = String(employeeDoc._id);
+    const details = { work_date: '2032-03-01T00:00:00+07:00', hours: 2, type: 'Weekday', reason: 'Line 2' };
+    const own = () => request(app).post('/api/v1/overtime/mine').set('Authorization', 'Bearer ' + employeeToken).send(details);
+    const both = await Promise.all([own(), own()]);
+    assert.deepEqual(both.map(r => r.status).sort(), [201, 409]);
+    const admin = (path, data) => request(app).post('/api/v1/overtime' + path)
+        .set('Authorization', 'Bearer ' + adminToken).send({ ...details, work_date: '2032-03-01', ...data });
+    await admin('', { employee_id: id, reason: '  LINE  2  ' }).expect(409);
+    await admin('/bulk', { employee_ids: [id, String(otherEmployeeDoc._id)] }).expect(409);
+    await admin('/bulk', { employee_ids: [id, id], hours: 3 }).expect(409);
+    assert.equal(await Overtime.countDocuments({ work_date: new Date('2032-03-01') }), 1);
+    const pending = both.find(r => r.status === 201).body.data;
+    await request(app).post('/api/v1/overtime/' + pending._id + '/cancel').set('Authorization', 'Bearer ' + employeeToken).expect(200);
+    await own().expect(201);
+    await admin('', { employee_id: id, reason: 'Stock count' }).expect(201);
+});
+
+test('legacy overtime names share the same employee lock across single, bulk and approval paths', async () => {
+    const { Overtime } = require('../models');
+    const employee_id = String(employeeDoc._id);
+    const payload = { work_date: '2032-03-03', hours: 2, reason: 'Kiểm kê' };
+    const submit = type => request(app).post('/api/v1/overtime/mine')
+        .set('Authorization', 'Bearer ' + employeeToken).send({ ...payload, type });
+    const bulk = type => request(app).post('/api/v1/overtime/bulk').set('Authorization', 'Bearer ' + adminToken)
+        .send({ ...payload, type, employee_ids: [employee_id], auto_approve: false });
+    const results = await Promise.all([submit(' Normal '), bulk('Weekday'), submit('regular')]);
+    assert.deepEqual(results.map(result => result.status).sort(), [201, 409, 409]);
+    const pending = await Overtime.findOne({ employee_id, work_date: new Date(payload.work_date) });
+    assert.equal(pending.type, 'Weekday');
+    await bulk('Weekday Overtime').expect(409);
+    await submit('unknown').expect(400);
+    await bulk('unknown').expect(400);
+    await bulk('Weekend Overtime').expect(201);
+    await submit('weekend').expect(409);
+    await submit('Holiday').expect(201);
+    const legacy = await Overtime.collection.insertOne({ ...payload, employee_id: employeeDoc._id,
+        work_date: new Date(payload.work_date), status: 'Approved', type: 'Normal' });
+    const read = await request(app).get('/api/v1/overtime/' + legacy.insertedId)
+        .set('Authorization', 'Bearer ' + employeeToken).expect(200);
+    assert.equal(read.body.data.type, 'Weekday');
+    assert.equal((await Overtime.collection.findOne({ _id: legacy.insertedId })).type, 'Normal');
+    await request(app).post('/api/v1/overtime/' + pending._id + '/approve')
+        .set('Authorization', 'Bearer ' + adminToken).send({}).expect(409);
+    assert.equal((await Overtime.findById(pending._id)).status, 'Pending');
+});
+
+test('a pending legacy request can be cancelled or rejected, and approval stores the canonical type', async () => {
+    const { Overtime } = require('../models');
+    const row = { employee_id: employeeDoc._id, work_date: new Date('2032-03-09'), hours: 2, status: 'Pending' };
+    for (const [type, action, status] of [
+        ['Normal', 'cancel', 'Cancelled'],
+        ['Unclassified import', 'reject', 'Rejected'],
+        ['Weekday Overtime', 'approve', 'Approved'],
+    ]) {
+        const { insertedId } = await Overtime.collection.insertOne({ ...row, type });
+        const token = action === 'cancel' ? employeeToken : adminToken;
+        await request(app).post('/api/v1/overtime/' + insertedId + '/' + action)
+            .set('Authorization', 'Bearer ' + token).send({}).expect(200);
+        const result = await Overtime.findById(insertedId).lean();
+        assert.equal(result.status, status);
+        if (action === 'approve') assert.equal(result.type, 'Weekday');
+    }
+});

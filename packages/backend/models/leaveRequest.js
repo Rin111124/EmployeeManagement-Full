@@ -24,6 +24,10 @@ const leaveRequestSchema = new Schema(
             type: Date,
             required: true,
         },
+        leave_period: {
+            type: String,
+            enum: ['morning', 'afternoon'],
+        },
         total_days: {
             type: Number,
             required: true,

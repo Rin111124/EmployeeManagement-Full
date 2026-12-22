@@ -1,13 +1,8 @@
+import { useDepartments } from '../hooks/useDepartments';
+import type { Employee } from '@/features/employees/types';
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Search,
-  Filter,
-  ArrowDown,
-  ChevronLeft,
-  ChevronRight,
-  Edit2,
-  Eye,
   Plus,
   Table as TableIcon,
   LayoutGrid,
@@ -18,7 +13,6 @@ import { cn } from '../lib/utils';
 import EmployeeTable from '../features/employees/components/EmployeeTable';
 import EmployeeForm from '../features/employees/components/EmployeeForm';
 import { useEmployees } from '../features/employees/hooks/useEmployees';
-import { useDepartments } from '../hooks/useDepartments';
 import toast from '../lib/toast';
 
 import { useTranslation } from 'react-i18next';
@@ -34,7 +28,6 @@ export default function Employees() {
   const [page, setPage] = useState(1);
   const limit = 20;
 
-  const navigate = useNavigate();
 
   // Debounce search
   useEffect(() => {
@@ -53,8 +46,8 @@ export default function Employees() {
   const { data: deptData } = useDepartments({ limit: 100 });
   const departments = deptData || [];
 
-  const { data, isLoading, error } = useEmployees({ 
-    search: debouncedSearch, 
+  const { data, isLoading, error } = useEmployees({
+    search: debouncedSearch,
     department: deptFilter,
     status: statusFilter,
     page,
@@ -62,7 +55,7 @@ export default function Employees() {
   });
 
   // Normalize response shapes: backend may return array, or { items, pagination }, or { success, data: { items } }
-  let items: any[] = [];
+  let items: Employee[] = [];
   if (Array.isArray(data)) items = data;
   else if (Array.isArray(data?.items)) items = data.items;
   else if (Array.isArray(data?.data)) items = data.data;
@@ -92,21 +85,21 @@ export default function Employees() {
         <div>
           <div className="flex items-center gap-3 mb-1">
             <h1 className="text-2xl font-extrabold text-primary-container tracking-tight">{t('employees:title')}</h1>
-            <span className="px-2.5 py-0.5 bg-primary-container/10 text-primary-container rounded-full text-[11px] font-bold">{(data as any)?.pagination?.total || items.length} {t('employees:total')}</span>
+            <span className="px-2.5 py-0.5 bg-blue-100/80 text-secondary-container rounded-full text-[13px] font-semibold">{data?.pagination?.total || items.length} {t('employees:total')}</span>
           </div>
-          <p className="text-sm text-outline font-medium italic">{t('employees:description')}</p>
+          <p className="text-sm text-outline font-medium">{t('employees:description')}</p>
         </div>
-        <button onClick={() => setShowForm((s) => !s)} className="flex items-center gap-2 px-4 py-2 bg-secondary text-white rounded-lg text-sm font-bold hover:bg-secondary-container transition-all shadow-sm">
+        <button onClick={() => setShowForm((s) => !s)} className="flex items-center gap-2 px-4 h-10 shrink-0 bg-secondary text-white rounded-lg text-sm font-bold hover:bg-secondary-container transition-all shadow-sm">
           {showForm ? <Plus className="rotate-45" size={18} /> : <Plus size={18} />}
           {showForm ? t('employees:close') : t('employees:add_new')}
         </button>
       </div>
 
-      <div className="bg-white rounded-xl border border-outline-variant/30 shadow-sm flex flex-col min-h-[400px]">
+      <div className="bg-white rounded-xl border border-outline-variant/30 shadow-sm grid grid-cols-[minmax(0,1fr)_auto] content-start items-end min-h-[400px]">
         {/* Toolbar */}
-        <div className="p-4 border-b border-outline-variant/20 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-surface/30">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-full md:w-64 group">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_minmax(0,11rem)_minmax(0,10rem)_auto] items-center gap-2 p-4 pr-2">
+          <div className="contents">
+            <div className="relative col-span-full lg:col-span-1 group">
               <Search className={cn(
                 "absolute left-3 top-1/2 -translate-y-1/2 transition-colors",
                 search ? "text-secondary" : "text-outline"
@@ -116,35 +109,35 @@ export default function Employees() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('employees:search_placeholder')}
-                className="w-full h-9 pl-9 pr-3 bg-white border border-outline-variant/30 rounded-lg text-xs font-semibold focus:outline-none focus:border-secondary transition-all shadow-sm"
+                className="w-full h-10 pl-9 pr-3 bg-white border border-outline-variant/30 rounded-lg text-[13px] font-semibold focus:outline-none focus:border-secondary transition-all shadow-sm"
               />
             </div>
-            
-            <select 
+
+            <select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value)}
-              className="h-9 px-3 bg-white border border-outline-variant/30 rounded-lg text-xs font-bold text-primary-container shadow-sm focus:outline-none focus:border-secondary cursor-pointer"
+              className="h-10 px-3 bg-white border border-outline-variant/30 rounded-lg text-[13px] font-semibold text-primary-container shadow-sm focus:outline-none focus:border-secondary cursor-pointer"
             >
               <option value="">{t('employees:all_departments')}</option>
-              {departments.map((d: any) => (
+              {departments.map((d) => (
                 <option key={d._id} value={d.department_name}>{d.department_name}</option>
               ))}
             </select>
 
-            <select 
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 px-3 bg-white border border-outline-variant/30 rounded-lg text-xs font-bold text-primary-container shadow-sm focus:outline-none focus:border-secondary cursor-pointer"
+              className="h-10 px-3 bg-white border border-outline-variant/30 rounded-lg text-[13px] font-semibold text-primary-container shadow-sm focus:outline-none focus:border-secondary cursor-pointer"
             >
               <option value="">{t('employees:all_status')}</option>
               <option value="Active">{t('common:active')}</option>
               <option value="Inactive">{t('common:inactive')}</option>
             </select>
           </div>
-          <div className="flex items-center gap-2">
-            <button 
+          <div className="flex items-center gap-2 shrink-0">
+            <button
               onClick={() => { setSearch(''); setDeptFilter(''); setStatusFilter(''); }}
-              className="h-9 px-3 bg-white border border-outline-variant/30 rounded-lg text-xs font-bold text-outline hover:text-rose-500 shadow-sm transition-all flex items-center gap-2"
+              className="h-10 px-3 bg-white border border-outline-variant/30 rounded-lg text-[13px] font-semibold text-outline hover:text-rose-500 shadow-sm transition-all flex items-center gap-2"
             >
               {t('employees:reset')}
             </button>
@@ -156,21 +149,20 @@ export default function Employees() {
         </div>
 
         {showForm && (
-          <div className="p-4 border-b">
+          <div className="col-span-full p-4 border-t">
             <EmployeeForm onDone={() => setShowForm(false)} />
           </div>
         )}
 
-        <div className="p-4">
-          <EmployeeTable items={items} />
-        </div>
+        <EmployeeTable items={items} />
 
-        {data && (data as any).pagination && (
-          <Pagination 
-            page={(data as any).pagination.page}
-            limit={(data as any).pagination.limit}
-            total={(data as any).pagination.total}
-            totalPages={(data as any).pagination.total_pages}
+        {data && data.pagination && (
+          <Pagination
+            className="col-span-full"
+            page={data.pagination.page}
+            limit={data.pagination.limit}
+            total={data.pagination.total}
+            totalPages={data.pagination.total_pages}
             onPageChange={setPage}
           />
         )}

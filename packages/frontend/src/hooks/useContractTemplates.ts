@@ -4,11 +4,11 @@ import toast from '../lib/toast';
 
 const CONTRACT_TEMPLATES_ENDPOINT = '/contract-templates';
 
-export function useContractTemplates(params?: Record<string, any>) {
+export function useContractTemplates(params?: Record<string, unknown>) {
     return useQuery({
         queryKey: ['contract-templates', params],
         queryFn: async () => {
-            const query = new URLSearchParams(params as any).toString();
+            const query = new URLSearchParams(params as Record<string, string>).toString();
             const res = await api.apiGet(`${CONTRACT_TEMPLATES_ENDPOINT}${query ? '?' + query : ''}`);
             const data = res?.data || res || {};
             const items = data?.items || data?.data || data;
@@ -21,7 +21,7 @@ export function useContractTemplates(params?: Record<string, any>) {
 export function useCreateContractTemplate() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => api.apiPost(CONTRACT_TEMPLATES_ENDPOINT, payload),
+        mutationFn: (payload: object) => api.apiPost(CONTRACT_TEMPLATES_ENDPOINT, payload),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['contract-templates'] });
             toast('Template created successfully');
@@ -32,7 +32,7 @@ export function useCreateContractTemplate() {
 export function useUpdateContractTemplate() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, payload }: { id: string; payload: any }) => api.apiPatch(`${CONTRACT_TEMPLATES_ENDPOINT}/${id}`, payload),
+        mutationFn: ({ id, payload }: { id: string; payload: object }) => api.apiPatch(`${CONTRACT_TEMPLATES_ENDPOINT}/${id}`, payload),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['contract-templates'] });
             toast('Template updated successfully');

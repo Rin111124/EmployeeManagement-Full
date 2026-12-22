@@ -28,7 +28,7 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
         <label className="block text-sm font-medium text-gray-700">Device Name</label>
         <input
           {...register('device_name', { required: 'Name is required' })}
-          className={`mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border ${errors.device_name ? 'border-red-500' : ''}`}
+          className={`mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-secondary focus:ring-secondary sm:text-sm p-2 border ${errors.device_name ? 'border-red-500' : ''}`}
         />
         {errors.device_name && <p className="mt-1 text-xs text-red-500">{errors.device_name.message}</p>}
       </div>
@@ -42,7 +42,7 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
               pattern: { value: ipPattern, message: 'Invalid IP address format' }
             })}
             placeholder="192.168.1.1"
-            className={`mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border ${errors.ip_address ? 'border-red-500' : ''}`}
+            className={`mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-secondary focus:ring-secondary sm:text-sm p-2 border ${errors.ip_address ? 'border-red-500' : ''}`}
           />
           {errors.ip_address && <p className="mt-1 text-xs text-red-500">{errors.ip_address.message}</p>}
         </div>
@@ -52,7 +52,7 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
           <input
             type="number"
             {...register('port', { required: 'Port is required', min: 1, max: 65535 })}
-            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
+            className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-secondary focus:ring-secondary sm:text-sm p-2 border"
           />
         </div>
       </div>
@@ -61,7 +61,7 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
         <label className="block text-sm font-medium text-gray-700">Location</label>
         <input
           {...register('location', { required: 'Location is required' })}
-          className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
+          className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-secondary focus:ring-secondary sm:text-sm p-2 border"
         />
       </div>
 
@@ -69,7 +69,7 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
         <label className="block text-sm font-medium text-gray-700">Device Type</label>
         <select
           {...register('device_type')}
-          className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm p-2 border"
+          className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-secondary focus:ring-secondary sm:text-sm p-2 border"
         >
           <option value={DeviceType.FACE}>Face Recognition</option>
           <option value={DeviceType.FINGERPRINT}>Fingerprint</option>
@@ -81,14 +81,14 @@ const DeviceForm: React.FC<Props> = ({ initialData, onSubmit, onCancel, isLoadin
         <button
           type="button"
           onClick={onCancel}
-          className="px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 hover:bg-gray-50"
+          className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={isLoading}
-          className="px-4 py-2 bg-indigo-600 border border-transparent rounded-md text-sm font-medium text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
+          className="px-4 py-2 bg-secondary border border-transparent rounded-lg text-sm font-medium text-white hover:bg-secondary-container focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-secondary disabled:opacity-50"
         >
           {isLoading ? 'Processing...' : initialData ? 'Update Device' : 'Add Device'}
         </button>

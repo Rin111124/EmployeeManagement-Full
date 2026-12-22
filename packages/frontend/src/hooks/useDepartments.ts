@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 
 // ── Flat list (dùng cho dropdown, search) ──────────────────────────────────
-export function useDepartments(params?: Record<string, any>) {
+export function useDepartments(params?: Record<string, unknown>) {
     return useQuery({
         queryKey: ['departments', params],
         queryFn: async () => {
@@ -11,7 +11,7 @@ export function useDepartments(params?: Record<string, any>) {
                 Object.entries(params || {}).filter(([k]) => allowed.includes(k))
             );
             if (filtered.limit) filtered.limit = Math.min(Number(filtered.limit), 100);
-            const query = new URLSearchParams(filtered as any).toString();
+            const query = new URLSearchParams(filtered as Record<string, string>).toString();
             const res = await api.apiGet(`/departments${query ? '?' + query : ''}`);
             const data = res?.data || res || {};
             const items = data?.items || data?.data || data;
@@ -37,7 +37,7 @@ export function useDepartmentTree() {
 export function useCreateDepartment() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => api.apiPost('/departments', payload),
+        mutationFn: (payload: object) => api.apiPost('/departments', payload),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['departments'] });
         },
@@ -47,7 +47,7 @@ export function useCreateDepartment() {
 export function useUpdateDepartment() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ id, payload }: { id: string; payload: any }) =>
+        mutationFn: ({ id, payload }: { id: string; payload: object }) =>
             api.apiPatch(`/departments/${id}`, payload),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['departments'] });

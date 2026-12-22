@@ -2,6 +2,22 @@ const { LeaveRequest, Overtime } = require('../models');
 const { REQUEST_STATUS } = require('../constants/workflow');
 const AppError = require('../utils/AppError');
 
+const guard = require('./periodGuard');
+const scope = require('./employeeScope');
+const validateLeave = require('./leaveOverlap');
+const checkOvertime = require('./overtimeDuplicates');
+const { requireOvertimeType } = require('../utils/overtime');
+const { startOfDay } = require('../utils/date');
+
+function normalizeRequest(type, data) {
+    const payload = { ...data };
+    if (type === 'overtime' && payload.type !== undefined) payload.type = requireOvertimeType(payload.type);
+    for (const field of type === 'leave' ? ['start_date', 'end_date'] : ['work_date']) {
+        if (payload[field]) payload[field] = startOfDay(payload[field]);
+    }
+    return payload;
+}
+
 const resources = {
     leave: {
         Model: LeaveRequest,
@@ -25,24 +41,10 @@ function getResource(type) {
 
 async function createOwn(type, employeeId, payload) {
     const { Model, populate } = getResource(type);
+    payload = normalizeRequest(type, payload);
 
-    // Business rule: prevent overlapping leave requests
-    if (type === 'leave' && payload.start_date && payload.end_date) {
-        const overlapping = await Model.findOne({
-            employee_id: employeeId,
-            status: { $in: [REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED] },
-            start_date: { $lte: new Date(payload.end_date) },
-            end_date: { $gte: new Date(payload.start_date) },
-        });
-
-        if (overlapping) {
-            throw new AppError(
-                `You already have a ${overlapping.status.toLowerCase()} leave request overlapping with these dates`,
-                409
-            );
-        }
-    }
-
+    if (type === 'leave') await validateLeave({ ...payload, employee_id: employeeId, status: 'Pending' });
+    if (type === 'overtime') await checkOvertime({ ...payload, employee_id: employeeId, status: 'Pending' });
     const document = await Model.create({
         ...payload,
         employee_id: employeeId,
@@ -55,7 +57,7 @@ async function createOwn(type, employeeId, payload) {
     return Model.findById(document._id).populate(populate);
 }
 
-async function transition(type, id, status, reviewerId, reviewNote) {
+async function transition(type, id, status, reviewerId, reviewNote, user) {
     const { Model, name, populate } = getResource(type);
     const document = await Model.findById(id);
 
@@ -67,6 +69,15 @@ async function transition(type, id, status, reviewerId, reviewNote) {
         throw new AppError(`${name} is already ${document.status.toLowerCase()}`, 409);
     }
 
+    await scope.reviewer(user, reviewerId, document.employee_id);
+    if (status === REQUEST_STATUS.APPROVED) {
+        await guard.assertOpen(document.employee_id, document.start_date || document.work_date, document.end_date);
+        if (type === 'leave') await validateLeave(document);
+        if (type === 'overtime') {
+            document.type = requireOvertimeType(document.type);
+            await checkOvertime(document);
+        }
+    }
     document.status = status;
     document.reviewed_by = reviewerId;
     document.reviewed_at = new Date();
@@ -92,28 +103,9 @@ async function updateOwn(type, id, employeeId, payload) {
         throw new AppError(`Only pending ${name.toLowerCase()} can be updated`, 409);
     }
 
-    const startDate = payload.start_date || document.start_date;
-    const endDate = payload.end_date || document.end_date;
-
-    // Check overlapping dates excluding this document
-    if (type === 'leave' && startDate && endDate) {
-        const overlapping = await Model.findOne({
-            _id: { $ne: id },
-            employee_id: employeeId,
-            status: { $in: [REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED] },
-            start_date: { $lte: new Date(endDate) },
-            end_date: { $gte: new Date(startDate) },
-        });
-
-        if (overlapping) {
-            throw new AppError(
-                `You already have a ${overlapping.status.toLowerCase()} leave request overlapping with these dates`,
-                409
-            );
-        }
-    }
-
-    Object.assign(document, payload);
+    Object.assign(document, normalizeRequest(type, payload));
+    if (type === 'leave') await validateLeave(document);
+    if (type === 'overtime') await checkOvertime(document);
     await document.save();
 
     return Model.findById(document._id).populate(populate);
@@ -143,9 +135,19 @@ async function cancelOwn(type, id, employeeId) {
     return Model.findById(document._id).populate(populate);
 }
 
+function serialized(operation) {
+    return async (type, id, ...args) => {
+        const { Model, name } = getResource(type);
+        const row = await Model.findById(id).select('employee_id');
+        if (!row) throw new AppError(name + ' not found', 404);
+        return guard.withLocks([row.employee_id], () => operation(type, id, ...args));
+    };
+}
+
 module.exports = {
-    cancelOwn,
-    createOwn,
-    transition,
-    updateOwn,
+    normalizeRequest,
+    cancelOwn: serialized(cancelOwn),
+    createOwn: (type, employee, data) => guard.withLocks([employee], () => createOwn(type, employee, data)),
+    transition: serialized(transition),
+    updateOwn: serialized(updateOwn),
 };

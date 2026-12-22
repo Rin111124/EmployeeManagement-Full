@@ -16,9 +16,8 @@ function createAiAttestation(result, secret, issuedAt = Date.now(), nonce = cryp
     }
     if (!secret) throw new Error('AI_ATTESTATION_SECRET is required to sign PAD evidence');
 
-    const effectiveAction = (actionRequired && actionRequired !== 'none')
-        || (result.action_challenge?.required && result.action_challenge.required !== 'none')
-        || null;
+    const action = actionRequired || result.action_challenge?.required;
+    const effectiveAction = action && action !== 'none' ? action : null;
     const effectiveVerified = actionVerified !== null
         ? actionVerified
         : (result.action_challenge?.verified ?? false);

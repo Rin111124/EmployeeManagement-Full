@@ -55,19 +55,19 @@ export default function Register() {
         roles: ['Employee'], // Default role, can be extended for role selection
       });
       navigate('/employees');
-    } catch (err) {
+    } catch {
       // Error is already set in auth context
     }
   };
 
   return (
     <div className="min-h-screen bg-surface flex items-center justify-center p-6 font-sans">
-      <div className="max-w-4xl w-full bg-white rounded-[2.5rem] shadow-2xl shadow-primary-container/10 border border-outline-variant/30 flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-700">
+      <div className="max-w-4xl w-full bg-white rounded-2xl shadow-2xl shadow-primary-container/10 border border-outline-variant/30 flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-700">
         {/* Sidebar Info */}
-        <div className="hidden md:block w-72 bg-surface/50 border-r border-outline-variant/20 p-10 space-y-12 shrink-0">
+        <div className="hidden md:block w-56 lg:w-72 bg-surface/50 border-r p-6 lg:p-10 space-y-12 shrink-0">
           <Link to="/login" className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-primary-container rounded-xl flex items-center justify-center border-2 border-secondary/20">
-              <ShieldCheck className="text-secondary" size={20} strokeWidth={2.5} />
+            <div className="w-10 h-10 bg-secondary rounded-xl flex items-center justify-center border-2 border-secondary/20">
+              <ShieldCheck className="text-white" size={20} strokeWidth={2.5} />
             </div>
             <span className="text-lg font-black text-primary-container tracking-tighter uppercase leading-none">I-HR</span>
           </Link>
@@ -99,17 +99,17 @@ export default function Register() {
         </div>
 
         {/* Form Content */}
-        <div className="flex-1 p-8 md:p-14 space-y-10">
-          <div className="space-y-2 flex flex-col md:flex-row md:items-end justify-between gap-2">
+        <div className="flex-1 min-w-0 p-6 lg:p-10 space-y-7">
+          <div className="space-y-2 flex flex-col lg:flex-row lg:items-end justify-between gap-2">
             <div>
               <h1 className="text-3xl font-black text-primary-container tracking-tight">Onboard Facility</h1>
-              <p className="text-sm text-outline font-medium italic">Create an admin account for your industrial hub.</p>
+              <p className="text-sm text-outline font-medium">Create an admin account for your industrial hub.</p>
             </div>
-            <Link to="/login" className="text-xs font-black text-secondary uppercase tracking-widest hover:underline whitespace-nowrap">Existing user?</Link>
+            <Link to="/login" className="text-[13px] font-bold text-secondary hover:underline whitespace-nowrap">Existing user?</Link>
           </div>
 
-          <form onSubmit={handleRegister} className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-1.5 md:col-span-1">
+          <form onSubmit={handleRegister} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-1.5 lg:col-span-1">
               <label className="text-[10px] font-black text-outline uppercase tracking-widest ml-1" htmlFor="username">Username</label>
               <div className="relative group">
                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-secondary transition-colors" size={18} />
@@ -123,7 +123,7 @@ export default function Register() {
               </div>
             </div>
 
-            <div className="space-y-1.5 md:col-span-1">
+            <div className="space-y-1.5 lg:col-span-1">
               <label className="text-[10px] font-black text-outline uppercase tracking-widest ml-1" htmlFor="employee_id">Employee</label>
               <div className="relative group">
                 <Building className="absolute left-3.5 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-secondary transition-colors" size={18} />
@@ -140,7 +140,7 @@ export default function Register() {
               </div>
             </div>
 
-            <div className="space-y-1.5 md:col-span-1">
+            <div className="space-y-1.5 lg:col-span-1">
               <label className="text-[10px] font-black text-outline uppercase tracking-widest ml-1" htmlFor="password">Password</label>
               <div className="relative group">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-secondary transition-colors" size={18} />
@@ -154,7 +154,7 @@ export default function Register() {
               </div>
             </div>
 
-            <div className="space-y-1.5 md:col-span-1">
+            <div className="space-y-1.5 lg:col-span-1">
               <label className="text-[10px] font-black text-outline uppercase tracking-widest ml-1" htmlFor="confirm">Confirm Password</label>
               <div className="relative group">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-outline group-focus-within:text-secondary transition-colors" size={18} />
@@ -168,11 +168,11 @@ export default function Register() {
               </div>
             </div>
 
-            <div className="md:col-span-2 pt-4">
+            <div className="lg:col-span-2 pt-4">
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full h-12 bg-secondary text-white rounded-xl font-black uppercase tracking-widest hover:bg-secondary-container transition-all shadow-xl shadow-secondary/10 flex items-center justify-center gap-2 group disabled:opacity-70 disabled:cursor-wait"
+                className="w-full h-12 bg-secondary text-white rounded-lg font-bold hover:bg-secondary-container transition-colors shadow-sm flex items-center justify-center gap-2 group disabled:opacity-70 disabled:cursor-wait"
               >
                 {isLoading ? (
                   <Loader2 className="animate-spin" size={20} />
@@ -186,7 +186,7 @@ export default function Register() {
             </div>
 
             {(error || formError || passwordError) && (
-              <div className="md:col-span-2">
+              <div className="lg:col-span-2">
                 <div className="flex items-start gap-3 p-4 bg-rose-50 rounded-xl border border-rose-200">
                   <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
                   <p className="text-sm text-rose-600 font-bold">
@@ -198,7 +198,7 @@ export default function Register() {
           </form>
 
           <footer className="pt-6 border-t border-outline-variant/10 text-center">
-            <p className="text-[10px] font-bold text-outline-variant italic leading-relaxed max-w-lg mx-auto">
+            <p className="text-xs font-medium text-outline leading-relaxed max-w-lg mx-auto">
               By initiating this portal, your facility enters the next generation of workforce optimization. We ensure data redundancy and enterprise-grade security for all employee records.
             </p>
           </footer>

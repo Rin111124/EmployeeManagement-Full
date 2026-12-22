@@ -209,7 +209,7 @@ export default function NewChatModal({
               <TextInput
                 style={styles.textInput}
                 placeholder="Ví dụ: Chuyền May 1 - Ca Sáng"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor="#64748B"
                 value={groupTitle}
                 onChangeText={setGroupTitle}
               />
@@ -218,11 +218,11 @@ export default function NewChatModal({
 
           {/* Search bar */}
           <View style={styles.searchBar}>
-            <Search size={16} color="#94A3B8" />
+            <Search size={16} color="#64748B" />
             <TextInput
               style={styles.searchInput}
               placeholder={mode === 'group' ? 'Tìm thành viên...' : 'Tìm đồng nghiệp...'}
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor="#64748B"
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
@@ -304,16 +304,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '700',
     color: colors.text,
+    flexShrink: 1,
   },
   closeBtn: {
     padding: 4,
   },
   segmented: {
     flexDirection: 'row',
-    backgroundColor: '#F1ECFF',
+    backgroundColor: '#EFF5FF',
     padding: 4,
     borderRadius: 12,
     gap: 6,
@@ -332,7 +333,7 @@ const styles = StyleSheet.create({
   },
   segmentText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.primary,
   },
   segmentTextActive: {
@@ -343,7 +344,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.muted,
     textTransform: 'uppercase',
   },
@@ -365,12 +366,12 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 12,
-    height: 40,
+    height: 46,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 15,
     color: colors.text,
   },
   centerLoading: {
@@ -391,10 +392,10 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     gap: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1ECFA',
+    borderBottomColor: '#EAF2FF',
   },
   colleagueCardSelected: {
-    backgroundColor: '#F3EFFF',
+    backgroundColor: '#F3F7FF',
   },
   checkbox: {
     width: 20,
@@ -419,7 +420,7 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     color: '#0F766E',
-    fontWeight: '800',
+    fontWeight: '600',
     fontSize: 14,
   },
   info: {
@@ -427,7 +428,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
     color: colors.text,
   },
   role: {
@@ -436,7 +437,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   primaryButton: {
-    height: 44,
+    height: 48,
     borderRadius: 12,
     backgroundColor: colors.primary,
     alignItems: 'center',
@@ -448,8 +449,8 @@ const styles = StyleSheet.create({
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 13,
+    fontWeight: '600',
+    fontSize: 15,
   },
 });
 

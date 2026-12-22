@@ -4,7 +4,7 @@ import api from '../lib/api';
 // Params được whitelist bởi payroll.listQuery: page, limit, search, employee_id, month, year, status
 const LIST_ALLOWED = ['page', 'limit', 'search', 'employee_id', 'month', 'year', 'status'];
 
-function filterParams(params: Record<string, any>, allowed: string[]) {
+function filterParams(params: Record<string, unknown>, allowed: string[]) {
     const filtered = Object.fromEntries(
         Object.entries(params).filter(([k, v]) => allowed.includes(k) && v !== undefined && v !== null)
     );
@@ -13,13 +13,13 @@ function filterParams(params: Record<string, any>, allowed: string[]) {
 }
 
 // List payroll records
-export const usePayrollList = (params?: Record<string, any>) => {
+export const usePayrollList = (params?: Record<string, unknown>) => {
     return useQuery({
         queryKey: ['payroll', 'list', params],
         queryFn: async () => {
             try {
                 const safe = filterParams(params || {}, LIST_ALLOWED);
-                const query = new URLSearchParams(safe as any).toString();
+                const query = new URLSearchParams(safe as Record<string, string>).toString();
                 const url = `/payroll${query ? '?' + query : ''}`;
                 const res = await api.apiGet(url);
                 const payload = res?.data || res || {};
@@ -40,7 +40,7 @@ export const usePayrollList = (params?: Record<string, any>) => {
 export const useGeneratePayroll = () => {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: { employee_id?: string; month: number; year: number; engineConfig?: any }) => {
+        mutationFn: async (payload: { employee_id?: string; month: number; year: number; engineConfig?: object }) => {
             const res = await api.apiPost('/payroll/generate', payload);
             return res?.data;
         },
@@ -75,7 +75,7 @@ export const useGenerateAllPayroll = () => {
             standard_month_hours?: number;
             overtime_rate?: number;
             include_statutory_deductions?: boolean;
-            engineConfig?: any;
+            engineConfig?: object;
         }) => {
             const res = await api.apiPost('/payroll/generate-all', payload);
             return res?.data || res;
@@ -102,7 +102,7 @@ export const usePayrollDetail = (id: string) => {
 export const useUpdatePayroll = () => {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+        mutationFn: async ({ id, payload }: { id: string; payload: object }) => {
             const res = await api.apiPatch(`/payroll/${id}`, payload);
             return res?.data;
         },

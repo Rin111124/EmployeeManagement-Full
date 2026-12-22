@@ -27,7 +27,7 @@ export default function Footer({
           onPress={onRetryConnection}
           activeOpacity={0.8}
         >
-          <AlertCircle color="#EF4444" size={14} />
+          <AlertCircle color="#FFABB6" size={14} />
           <Text style={styles.alertText}>
             Máy chủ mất kết nối • Chạm vào đây để kết nối lại
           </Text>
@@ -48,7 +48,7 @@ export default function Footer({
           onPress={onOpenSettings}
           activeOpacity={0.8}
         >
-          <ShieldAlert color="#F59E0B" size={14} />
+          <ShieldAlert color="#FFD280" size={14} />
           <Text style={[styles.alertText, { color: '#FCD34D' }]}>
             Kiosk chưa kích hoạt • Chạm để mở Cài đặt & gửi phê duyệt
           </Text>
@@ -79,17 +79,17 @@ export default function Footer({
 const styles = StyleSheet.create({
   footerContainer: {
     position: 'absolute',
-    left: 20,
-    right: 20,
+    left: 12,
+    right: 12,
     alignItems: 'center',
     zIndex: 900,
     elevation: 30,
   },
   hintPill: {
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    backgroundColor: 'rgba(12, 32, 59, 0.94)',
     paddingHorizontal: 18,
     paddingVertical: 8,
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.12)',
     shadowColor: '#000',
@@ -103,30 +103,35 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '500',
     letterSpacing: 0.3,
+    textAlign: 'center',
   },
   alertPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.18)',
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 20,
+    gap: 6,
+    backgroundColor: '#421B2B',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderColor: '#995369',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.14,
     shadowRadius: 6,
     elevation: 4,
+    maxWidth: 520,
   },
   alertText: {
-    color: '#F87171',
+    color: '#FFE0E5',
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'center',
+    lineHeight: 16,
   },
   unauthPill: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-    borderColor: 'rgba(245, 158, 11, 0.45)',
+    backgroundColor: '#402A10',
+    borderColor: '#AB7E35',
   },
 });

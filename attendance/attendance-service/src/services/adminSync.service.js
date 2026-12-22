@@ -1,8 +1,6 @@
 require('dotenv').config();
-const axios = require('axios');
 const env = require('../config/env');
 
-const ADMIN_URL = env.adminUrl;
 const SYNC_SECRET = env.syncSecret;
 
 // Warn once at startup if sync is disabled
@@ -16,14 +14,7 @@ if (!SYNC_SECRET) {
 
 const { enqueueAttendanceEvent, processOutboxBatch } = require('./outbox.service');
 
-/**
- * Push một attendance record từ attendance-service về admin thông qua Outbox Pattern.
- * Đảm bảo dữ liệu được lưu bền vững tại local trước, không bị mất khi mạng lỗi.
- *
- * Fix 2: No longer wraps in try-catch. If enqueueAttendanceEvent fails (e.g. DB is down),
- * the error now propagates to the caller (.catch(console.error) in the controller),
- * making the failure visible instead of silently losing the outbox event.
- */
+// An interrupted enqueue leaves the scan's sync_event_id available for recovery.
 async function pushAttendanceToAdmin(record, options = {}) {
     const outboxEvent = await enqueueAttendanceEvent({
         employee_id: record.employee_id,
@@ -36,10 +27,14 @@ async function pushAttendanceToAdmin(record, options = {}) {
         review_reason: record.review_reason || null,
         is_offline: Boolean(record.is_offline),
         offline_captured_at: record.offline_captured_at || null,
-    }, options);
+    }, { ...options, eventId: record.sync_event_id });
 
-    // Trigger immediate sync asynchronously
-    processOutboxBatch().catch((err) => {
+    if (record.sync_event_id) {
+        // A concurrent checkout may already have installed a newer event.
+        await record.constructor.updateOne({ _id: record._id, sync_event_id: record.sync_event_id },
+            { $unset: { sync_event_id: 1 } }, { session: options.session });
+    }
+    if (!options.deferDelivery) processOutboxBatch().catch((err) => {
         console.error('[SYNC_OUTBOX] Immediate sync trigger failed:', err.message);
     });
 

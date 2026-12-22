@@ -1,6 +1,6 @@
 const createCrudController = require('../controllers/crud.controller');
 const createCrudRouter = require('./crud.routes');
-const { MANAGEMENT_ROLES } = require('../constants/roles');
+const { MANAGEMENT_ROLES, PAYROLL_ROLES } = require('../constants/roles');
 const services = require('../services/adminResources.service');
 const schemas = require('../validators/adminResources.validator');
 
@@ -61,7 +61,7 @@ module.exports = {
     }),
     contractTemplateRoutes: resourceRouter('contractTemplate', { singular: 'Contract template' }, { roles: MANAGEMENT_ROLES }),
     payrollRoutes: resourceRouter('payroll', { singular: 'Payroll' }, {
-        roles: MANAGEMENT_ROLES,
+        roles: PAYROLL_ROLES,
         allowEmployeeListOwn: true,
         ownerResolver: async (req) => {
             const item = await services.payroll.get(req.params.id);

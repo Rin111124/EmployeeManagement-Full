@@ -14,11 +14,11 @@
  * - BHXH 8%: 1.600.000 VND
  * - BHYT 1.5%: 300.000 VND
  * - BHTN 1.0%: 200.000 VND
- * - Giam tru ban than: 11.000.000 VND
- * - Thu nhap tinh thue: 10.342.308 VND
- * - Thue TNCN (7 bac): 801.346 VND
- * - Thuc nhan (Net Salary): 21.040.962 VND (kem giam tru khac / tam ung 1.000.000 VND)
- *                          hoac 22.040.962 VND (thuan tru bao hiem va thue TNCN)
+ * - Giam tru ban than: 15.500.000 VND
+ * - Thu nhap tinh thue: 861.538 VND
+ * - Thue TNCN (5 bac): 43.077 VND
+ * - Thuc nhan (Net Salary): 21.799.231 VND (kem giam tru khac / tam ung 1.000.000 VND)
+ *                          hoac 22.799.231 VND (thuan tru bao hiem va thue TNCN)
  * - Giai ma tai khoan ngan hang chi tra luong: AES-256-GCM
  */
 
@@ -259,20 +259,23 @@ test('PARITY-01: Doi chieu toan dien he thong tinh luong khop 100% Bang thuc ngh
     assert.equal(details.statutory_insurance.total_insurance, 2_100_000, 'Tong bao hiem phai la 2.100.000 VND');
 
     // 7. Thue Thu nhap Ca nhan (TNCN)
-    assert.equal(details.pit_tax.taxable_income, 23_442_308, 'Thu nhap chiu thue phai la 23.442.308 VND');
-    assert.equal(details.pit_tax.assessable_income, 10_342_308, 'Thu nhap tinh thue phai la 10.342.308 VND');
-    assert.equal(details.pit_tax.pit_amount, 801_346, 'Thue TNCN luy tien 7 bac phai la 801.346 VND');
+    assert.equal(details.pit_tax.taxable_income, 18_461_538, 'Thu nhap chiu thue phai la 18.461.538 VND');
+    assert.equal(details.pit_tax.assessable_income, 861_538, 'Thu nhap tinh thue phai la 861.538 VND');
+    assert.equal(details.pit_tax.pit_amount, 43_077, 'Thue TNCN luy tien 5 bac phai la 43.077 VND');
 
     // 8. Tong cac khoan giam tru & Thuc nhan (Net Salary)
-    // Tong giam tru = 2.100.000 (BH) + 801.346 (Thue) + 1.000.000 (Tam ung) = 3.901.346 VND
-    assert.equal(payroll.deduction, 3_901_346, 'Tong cac khoan giam tru phai la 3.901.346 VND');
-    assert.equal(payroll.net_salary, 21_040_962, 'Thuc nhan (Net Salary) phai bang chinh xac 21.040.962 VND');
+    // Tong giam tru = 2.100.000 (BH) + 43.077 (Thue) + 1.000.000 (Tam ung) = 3.143.077 VND
+    assert.equal(payroll.deduction, 3_143_077, 'Tong cac khoan giam tru phai la 3.143.077 VND');
+    assert.equal(payroll.net_salary, 21_799_231, 'Thuc nhan (Net Salary) phai bang chinh xac 21.799.231 VND');
 
     // 9. Bao mat thong tin ngan hang (AES-GCM Decryption)
     assert.ok(details.bank_payout, 'Phai co thong tin chi tra ngan hang');
     assert.equal(details.bank_payout.encryption_algorithm, 'AES-256-GCM');
-    assert.equal(details.bank_payout.account_number_decrypted, rawAccountNumber, 'So tai khoan giai ma phai khop');
-    assert.equal(details.bank_payout.payout_amount, 21_040_962, 'So tien chi tra ngan hang phai khop Net');
+    assert.equal(details.bank_payout.account_number_decrypted, undefined);
+    assert.equal(details.bank_payout.account_number_masked, '****' + rawAccountNumber.slice(-4));
+    const stored = await mongoose.connection.db.collection('payroll').findOne({ _id: payroll._id });
+    assert.ok(!JSON.stringify(stored).includes(rawAccountNumber));
+    assert.equal(details.bank_payout.payout_amount, 21_799_231, 'So tien chi tra ngan hang phai khop Net');
 });
 
 test('PARITY-02: Tinh luong voi thuan giam tru Luat dinh (Khong co tam ung/khau tru ngoai)', async () => {
@@ -443,9 +446,9 @@ test('PARITY-02: Tinh luong voi thuan giam tru Luat dinh (Khong co tam ung/khau 
     assert.equal(payroll.night_allowance, 461_538);
     assert.equal(payroll.gross_salary, 24_942_308);
 
-    // Thuan giam tru luat dinh: BHXH (2.1M) + Thue TNCN (801.346) = 2.901.346 VND
-    assert.equal(payroll.deduction, 2_901_346);
-    // Thuc nhan (Net Salary): 24.942.308 - 2.901.346 = 22.040.962 VND
-    assert.equal(payroll.net_salary, 22_040_962);
-    assert.equal(payroll.calculation_details.bank_payout.payout_amount, 22_040_962);
+    // Thuan giam tru luat dinh: BHXH (2.1M) + Thue TNCN (43.077) = 2.143.077 VND
+    assert.equal(payroll.deduction, 2_143_077);
+    // Thuc nhan (Net Salary): 24.942.308 - 2.143.077 = 22.799.231 VND
+    assert.equal(payroll.net_salary, 22_799_231);
+    assert.equal(payroll.calculation_details.bank_payout.payout_amount, 22_799_231);
 });

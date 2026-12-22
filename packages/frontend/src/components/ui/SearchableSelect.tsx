@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Search, ChevronDown, Check, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
+import { useTranslation } from 'react-i18next';
 
 interface Option {
     value: string;
@@ -24,13 +25,18 @@ export default function SearchableSelect({
     options,
     value,
     onChange,
-    placeholder = 'Chọn một mục...',
-    searchPlaceholder = 'Tìm kiếm...',
-    noOptionsMessage = 'Không tìm thấy kết quả',
+    placeholder,
+    searchPlaceholder,
+    noOptionsMessage,
     disabled = false,
     className,
     error
 }: SearchableSelectProps) {
+    const { t } = useTranslation();
+    const defaultPlaceholder = placeholder || t('common:select_placeholder');
+    const defaultSearchPlaceholder = searchPlaceholder || t('common:search_placeholder_default');
+    const defaultNoOptions = noOptionsMessage || t('common:no_results_found');
+
     const [isOpen, setIsOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const containerRef = useRef<HTMLDivElement>(null);
@@ -84,7 +90,7 @@ export default function SearchableSelect({
                 )}
             >
                 <span className={cn('truncate font-medium', !selectedOption ? 'text-outline-variant' : 'text-primary-container')}>
-                    {selectedOption ? selectedOption.label : placeholder}
+                    {selectedOption ? selectedOption.label : defaultPlaceholder}
                 </span>
                 <div className="flex items-center gap-1">
                     {selectedOption && !disabled && (
@@ -122,7 +128,7 @@ export default function SearchableSelect({
                                     type="text"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder={searchPlaceholder}
+                                    placeholder={defaultSearchPlaceholder}
                                     className="w-full pl-9 pr-4 py-1.5 bg-white border border-outline-variant/20 rounded-lg text-xs focus:border-secondary focus:ring-2 focus:ring-secondary/10 outline-none transition-all"
                                     onClick={(e) => e.stopPropagation()}
                                 />
@@ -149,7 +155,7 @@ export default function SearchableSelect({
                                 ))
                             ) : (
                                 <div className="px-4 py-8 text-center text-xs text-outline-variant font-medium">
-                                    {noOptionsMessage}
+                                    {defaultNoOptions}
                                 </div>
                             )}
                         </div>

@@ -5,7 +5,7 @@ import api from '../lib/api';
 // Params whitelist: page, limit, search (từ listQuery())
 const LIST_ALLOWED = ['page', 'limit', 'search'];
 
-function filterParams(params: Record<string, any>, allowed: string[]) {
+function filterParams(params: Record<string, unknown>, allowed: string[]) {
     const filtered = Object.fromEntries(
         Object.entries(params).filter(([k, v]) => allowed.includes(k) && v !== undefined && v !== null)
     );
@@ -15,6 +15,10 @@ function filterParams(params: Record<string, any>, allowed: string[]) {
 
 export interface Training {
     _id: string;
+    category?: string;
+    title?: string;
+    duration?: string;
+    image?: string;
     course_name: string;  // backend field name
     sessions?: Array<{
         start_date?: string;
@@ -30,13 +34,13 @@ export interface Training {
 }
 
 // List training courses
-export const useTrainingList = (params?: Record<string, any>) => {
-    return useQuery({
+export const useTrainingList = (params?: Record<string, unknown>) => {
+    return useQuery<Training[]>({
         queryKey: ['training', 'list', params],
         queryFn: async () => {
             try {
                 const safe = filterParams(params || {}, LIST_ALLOWED);
-                const query = new URLSearchParams(safe as any).toString();
+                const query = new URLSearchParams(safe as Record<string, string>).toString();
                 const url = `/training${query ? '?' + query : ''}`;
                 const res = await api.apiGet(url);
                 const payload = res?.data || res || {};
@@ -66,7 +70,7 @@ export const useTrainingDetail = (id: string) => {
 export const useCreateTraining = () => {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: { course_name?: string; title?: string; [key: string]: any }) => {
+        mutationFn: async (payload: { course_name?: string; title?: string; [key: string]: unknown }) => {
             // Map title → course_name nếu được truyền vào
             const body = {
                 course_name: payload.course_name || payload.title || '',

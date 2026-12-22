@@ -3,16 +3,11 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
-    "start": "expo start --port 8082",
-    "expo:go": "expo start --go --port 8082",
-    "metro": "expo start --port 8082",
-    "prebuild:android": "expo prebuild --platform android",
+    "start": "expo start --go --lan --port 8082",
+    "expo:go": "expo start --go --lan --port 8082",
+    "metro": "expo start --go --lan --port 8082",
+    "android": "expo start --go --lan --port 8082",
     "reset-project": "node ./scripts/reset-project.js",
-    "android": "expo run:android --port 8082",
-    "native:android": "expo run:android --port 8082",
-    "android:build": "expo run:android --port 8082 --no-install",
-    "expo:start": "expo start --port 8082",
-    "expo:android": "expo start --android --port 8082",
     "ios": "expo start --ios --port 8082",
     "web": "expo start --web --port 8082",
     "lint": "expo lint",
@@ -49,6 +44,11 @@
     "react-native-svg": "15.16.0",
     "react-native-web": "^0.21.4",
     "socket.io-client": "^4.8.3"
+  },
+  "overrides": {
+    "simple-plist": {
+      "plist": "^5.2.2"
+    }
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

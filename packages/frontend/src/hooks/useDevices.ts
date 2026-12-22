@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import deviceService, { Device } from '../services/device.service';
 
-export const useDevices = (params?: any) => {
+export const useDevices = (params?: Record<string, string>) => {
   return useQuery({
     queryKey: ['devices', params],
     queryFn: () => deviceService.getDevices(params),
@@ -21,7 +21,7 @@ export const useCreateDevice = () => {
 export const useUpdateDevice = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<Device> }) => 
+    mutationFn: ({ id, data }: { id: string; data: Partial<Device> }) =>
       deviceService.updateDevice(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['devices'] });
@@ -62,7 +62,7 @@ export const useRejectDevice = () => {
 export const useToggleDbAccess = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, can_access_db }: { id: string; can_access_db: boolean }) => 
+    mutationFn: ({ id, can_access_db }: { id: string; can_access_db: boolean }) =>
       deviceService.toggleDbAccess(id, can_access_db),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['devices'] });
